@@ -107,6 +107,19 @@ create table if not exists notes (
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
+-- 相手からの頼まれごと（会話の記録係が拾う）。remind＝時刻に知らせる、research＝調べて伝える
+create table if not exists requests (
+  id serial primary key,
+  character_id text references characters(id),
+  kind text not null,
+  what text not null,
+  due_at timestamptz,
+  status text not null default 'open',
+  session_id int,
+  result text,
+  created_at timestamptz default now(),
+  done_at timestamptz
+);
 `;
 
 export const DEFAULT_SETTINGS: Settings = {

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getSettings, q, type Settings } from "./db";
 import { buildOpeningRequest, buildSystem, buildTurnNote } from "./persona";
 import type { Character, CharacterState, TurnMetrics } from "./types";
-import { addLifeEvent, heartbeat, listNotes, recentLife, selfFacts, soulOf, worldNow, worldOfCharacter } from "./life";
+import { addLifeEvent, heartbeat, jst, listNotes, openRequests, recentLife, selfFacts, soulOf, worldNow, worldOfCharacter } from "./life";
 import { getWeather, weatherText } from "./weather";
 import { appraise, describeInner, describeRelation, loadInner, saveInner, tickBody } from "./inner";
 
@@ -41,7 +41,7 @@ async function getUser() {
 async function loadContext(characterId: string) {
   // しばらく起きていなければ、裏で起こしておく（会話は待たない）
   void heartbeat(characterId).catch((e) => console.error("heartbeat", e));
-  const [character, settings, user, facts, summaries, world, life, self, notes] = await Promise.all([
+  const [character, settings, user, facts, summaries, world, life, self, notes, requests] = await Promise.all([
     getCharacter(characterId),
     getSettings(),
     getUser(),
@@ -57,6 +57,7 @@ async function loadContext(characterId: string) {
     recentLife(characterId, 16),
     selfFacts(characterId, 30),
     listNotes(characterId),
+    openRequests(characterId),
   ]);
   const weather = world ? weatherText(world.setting.location, await getWeather(world.setting.location)) : undefined;
   if (!character) throw new Error(`キャラが見つかりません: ${characterId}`);
@@ -70,6 +71,7 @@ async function loadContext(characterId: string) {
     life,
     selfFacts: self,
     notes,
+    requests,
     weather,
     soul: soulOf(characterId),
     innerText: await loadInner(characterId).then((i) => `${describeInner(i)}\n${describeRelation(i)}`),
@@ -144,6 +146,7 @@ async function* streamReply(
     selfFacts: ctx.selfFacts,
     soul: ctx.soul,
     notes: ctx.notes,
+    requests: ctx.requests,
   });
   await l.hist;
   const history = l.history.slice(-20);
@@ -265,7 +268,26 @@ const SessionDigest = z.object({
     .describe("キャラが自分自身や自分の暮らしについて、この会話で新しく言ったこと（あとで矛盾させないため）。各1文。なければ空"),
   lifeNote: z.string().describe("キャラの暮らしの記録として残す1文。窓で相手と何を話したか。主語を省いた短い記録"),
   toldIds: z.array(z.number()).describe("「話したいことリスト」のうち、この会話でキャラが実際に話した項目の番号。なければ空"),
+  requests: z
+    .array(
+      z.object({
+        kind: z.enum(["remind", "research"]).describe("remind＝決まった時刻に知らせる・声をかける。research＝調べて、分かったら伝える"),
+        what: z.string().describe("頼まれた内容を1文で。例：「7時に起こす」「明日の朝、ゴミの日だと知らせる」「週末の箱根の天気を調べる」"),
+        dueAt: z
+          .string()
+          .describe("remind のときの時刻。日本時間で「YYYY-MM-DD HH:mm」。「今から10分後」など相対の言い方は、下の現在時刻から計算する。research なら空文字"),
+      }),
+    )
+    .describe("この会話で相手からキャラに頼まれたこと。キャラが引き受けたかどうかに関係なく、相手がはっきり頼んだものだけ。なければ空"),
 });
+
+/** 「YYYY-MM-DD HH:mm」（日本時間）を Date に */
+function parseJst(s: string): Date | undefined {
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  if (!m) return undefined;
+  const d = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`);
+  return isNaN(d.getTime()) ? undefined : d;
+}
 
 /** 会話の終わりに、要約・事実・日記を作って記憶に入れる（リフレクション）。 */
 export async function endSession(sessionId: number): Promise<{ summarized: boolean }> {
@@ -282,7 +304,7 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
     [sessionId],
   );
   const userTurns = turns.filter((t) => t.role === "user").length;
-  if (userTurns < 2) return { summarized: false };
+  if (userTurns < 1) return { summarized: false };
 
   const ctx = await loadContext(s.character_id);
   const transcript = turns
@@ -295,7 +317,7 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
     messages: [
       {
         role: "user",
-        content: `あなたは会話の記録係です。次は「${ctx.character.name}」と相手の会話です。すでに覚えている事実は次のとおりです。重複する事実は出さないでください。\n\n# すでに覚えている事実（相手について）\n${ctx.facts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# キャラがすでに自分について言ったこと\n${ctx.selfFacts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# 話したいことリスト（番号つき）\n${ctx.notes.filter((n) => n.kind === "to_tell").map((n) => `- (${n.id}) ${n.title}`).join("\n") || "- なし"}\n\n# 会話前のキャラの気分\n${ctx.character.state.mood ? `${ctx.character.state.mood.label}（${ctx.character.state.mood.why}）` : "ふつう"}\n\n# 会話\n${transcript}`,
+        content: `あなたは会話の記録係です。次は「${ctx.character.name}」と相手の会話です。現在時刻は ${jst(new Date()).label}（日本時間、${new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ")}）。すでに覚えている事実は次のとおりです。重複する事実は出さないでください。\n\n# すでに覚えている事実（相手について）\n${ctx.facts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# キャラがすでに自分について言ったこと\n${ctx.selfFacts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# 話したいことリスト（番号つき）\n${ctx.notes.filter((n) => n.kind === "to_tell").map((n) => `- (${n.id}) ${n.title}`).join("\n") || "- なし"}\n\n# 会話前のキャラの気分\n${ctx.character.state.mood ? `${ctx.character.state.mood.label}（${ctx.character.state.mood.why}）` : "ふつう"}\n\n# 会話\n${transcript}`,
       },
     ],
   });
@@ -326,6 +348,20 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
   }
   if (d.lifeNote) await addLifeEvent(cid, "talk", d.lifeNote);
   for (const f of d.selfFacts ?? []) await addLifeEvent(cid, "self", f);
+  let research = false;
+  for (const r of d.requests ?? []) {
+    const due = r.kind === "remind" ? parseJst(r.dueAt) : undefined;
+    if (r.kind === "remind" && !due) continue;
+    await q(`insert into requests (character_id, kind, what, due_at, session_id) values ($1, $2, $3, $4, $5)`, [
+      cid,
+      r.kind,
+      r.what,
+      due?.toISOString() ?? null,
+      sessionId,
+    ]);
+    await addLifeEvent(cid, "request", `頼まれた：${r.what}${due ? `（${jst(due).label}）` : ""}`);
+    if (r.kind === "research") research = true;
+  }
   if (d.toldIds?.length) {
     await q(`update notes set status = 'done', updated_at = now() where character_id = $1 and kind = 'to_tell' and id = any($2::int[])`, [cid, d.toldIds]);
   }
@@ -351,5 +387,7 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
   await saveInner(cid, felt?.inner ?? inner, "相手と話した");
   if (felt) await addLifeEvent(cid, "feeling", `${felt.label}。${felt.why}`);
   await q(`update sessions set summarized = true where id = $1`, [sessionId]);
+  // 調べものを頼まれたら、30分を待たずにすぐ起こす
+  if (research) void heartbeat(cid, { force: true }).catch((e) => console.error("heartbeat", e));
   return { summarized: true };
 }

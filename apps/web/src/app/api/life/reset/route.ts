@@ -9,6 +9,7 @@ export async function POST(req: Request) {
   await q(`delete from turns where session_id in (select id from sessions where character_id = $1)`, [characterId]);
   await q(`delete from sessions where character_id = $1`, [characterId]);
   await q(`delete from memories where character_id = $1`, [characterId]);
+  await q(`delete from requests where character_id = $1`, [characterId]);
   await q(`delete from life_events where character_id = $1 and kind in ('talk', 'self')`, [characterId]);
   await q(
     `update characters set state = state - 'stage' - 'talkDays' - 'lastTalkedAt' - 'totalTurns', updated_at = now() where id = $1`,

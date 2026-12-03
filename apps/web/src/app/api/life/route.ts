@@ -1,4 +1,4 @@
-import { getSettings, getWeather, jst, listNotes, q, seasonOf, soulOf, weatherText, worldOfCharacter, type LifeEvent } from "@cp/core";
+import { getSettings, getWeather, jst, listNotes, openRequests, q, seasonOf, soulOf, weatherText, worldOfCharacter, type LifeEvent } from "@cp/core";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   const world = await worldOfCharacter(characterId);
   if (!world) return Response.json({ world: null, events: [], notes: [] });
   const now = new Date();
-  const [events, chars, notes, weather, history] = await Promise.all([
+  const [events, chars, notes, weather, history, requests] = await Promise.all([
     q<LifeEvent>(
       `select id, character_id, world_time, kind, text from life_events where character_id = $1 order by world_time desc, id desc limit 200`,
       [characterId],
@@ -21,6 +21,7 @@ export async function GET(req: Request) {
       `select at, cause, snapshot as "inner" from inner_history where character_id = $1 order by at desc limit 40`,
       [characterId],
     ),
+    openRequests(characterId),
   ]);
   return Response.json({
     world: {
@@ -33,6 +34,7 @@ export async function GET(req: Request) {
     soul: soulOf(characterId),
     state: chars[0]?.state ?? {},
     notes,
+    requests: requests.map((r) => ({ ...r, dueLabel: r.due_at ? jst(r.due_at).label : "" })),
     events,
     history,
   });

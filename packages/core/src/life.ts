@@ -4,6 +4,7 @@ import type { Character, CharacterState } from "./types";
 import { getWeather, weatherText } from "./weather";
 import { appraise, describeInner, describeRelation, loadInner, saveInner, tickBody } from "./inner";
 import { DEFAULT_SOUL, SOULS, type Soul, type World } from "./worlds";
+import { userCall } from "./persona";
 
 /**
  * キャラの自律（heartbeat）。
@@ -42,6 +43,8 @@ export const LIFE_KIND_LABEL: Record<string, string> = {
   talk: "窓で話した",
   talk_out: "話しかけた",
   self: "自分について言ったこと",
+  request: "頼まれた",
+  request_done: "頼まれごとを果たした",
 };
 
 // ---- 時刻 ----
@@ -174,6 +177,18 @@ const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
     },
   },
   {
+    name: "answer_request",
+    description:
+      "相手に頼まれた調べものが終わったら、その結果を相手に伝えて、頼まれごとを終える。会話の流れに届く（夜でも、回数の上限があっても届く）。1〜3文、話し言葉で。調べて分かったことと、分からなかったことを分けて伝える。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: { id: { type: "integer" }, text: { type: "string" } },
+      required: ["id", "text"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "log",
     description: "今したこと・考えたこと・感じたことを、自分の暮らしの記録に1つ残す。主語を省いた短い1〜2文。",
     strict: true,
@@ -253,6 +268,17 @@ async function runTool(
       await addLifeEvent(characterId, "talk_out", input.text);
       return "届けました（相手が見たら返事が来るかもしれない。催促はしない）";
     }
+    case "answer_request": {
+      const id = Number(input.id);
+      const rows = await q<{ what: string }>(
+        `update requests set status = 'done', result = $3, done_at = now() where character_id = $1 and id = $2 and status = 'open' returning what`,
+        [characterId, id, input.text],
+      );
+      if (!rows.length) return "その頼まれごとは見つからないか、もう終わっている";
+      await postToThread(characterId, input.text);
+      await addLifeEvent(characterId, "request_done", `${rows[0].what}：${input.text}`);
+      return "伝えました。この頼まれごとは終わり";
+    }
     case "log": {
       await addLifeEvent(characterId, input.kind, input.text);
       return "記録しました";
@@ -289,7 +315,7 @@ async function heartbeatInner(characterId: string, opts: { force?: boolean }): P
 
   // 体の層：前に状態が動いてから今までの時間を進める
   const before = tickBody(await loadInner(characterId), now);
-  const [recent, notes, weather, talks, thread] = await Promise.all([
+  const [recent, notes, weather, talks, thread, requests] = await Promise.all([
     recentLife(characterId, 20),
     listNotes(characterId),
     getWeather(world.setting.location),
@@ -302,6 +328,7 @@ async function heartbeatInner(characterId: string, opts: { force?: boolean }): P
        where s.character_id = $1 order by t.id desc limit 10`,
       [characterId],
     ),
+    openRequests(characterId),
   ]);
   const p = character.profile;
   const soul = soulOf(characterId);
@@ -323,6 +350,7 @@ ${soul.norms.map((n) => `- ${n}`).join("\n")}
 定期的に、あなたは目を覚まします。いまの状況と自分のノートを見て、したいことを選び、道具で行動してください。
 - 調べたいことがあれば web_search。分かったことや考えたことは write_note でノートに。
 - 相手に話したいことができたら add_to_tell でためておく。今すぐ伝えたいことなら talk_to で話しかけてもよい（相手はその場にいなくても、あとで見られる）。話しかけるのは本当に伝えたいときだけ。返事がなくても催促しない。人恋しさを理由に気を引かない。
+- 相手に頼まれた調べものがあれば、何より先にそれをする。web_search で調べ、answer_request で結果を伝えて終える。時刻を決めて知らせる頼まれごとは、仕組みがその時刻に届けるので、あなたは何もしなくてよい。
 - したこと・考えたこと・感じたことは log で記録に残す（調べただけ、書いただけでも、1行残すとよい）。
 - したいことがなければ、log（kind: rest）で一言だけ残して終えてよい。
 - 最後に必ず set_state で、今していることを残す。
@@ -344,6 +372,9 @@ ${recent.length ? recent.map((e) => `- ${jst(e.world_time).label} [${LIFE_KIND_L
 
 # あなたのノート
 ${notes.filter((n) => n.kind !== "to_tell").map((n) => `## [${n.kind}] ${n.title}\n${n.body}`).join("\n\n") || "（まだない）"}
+
+# 相手に頼まれていること
+${requests.length ? requests.map((r) => `- (${r.id}) ${r.kind === "research" ? "［調べもの。いま調べて answer_request で伝える］" : `［${jst(r.due_at!).label} に仕組みが知らせる。あなたは何もしなくてよい］`} ${r.what}`).join("\n") : "- なし"}
 
 # 相手に話したいことリスト
 ${notes.filter((n) => n.kind === "to_tell").map((n) => `- ${n.title}`).join("\n") || "- まだない"}
@@ -443,4 +474,62 @@ export async function postToThread(characterId: string, text: string): Promise<v
     [characterId],
   );
   await q(`insert into turns (session_id, role, text) values ($1, 'assistant', $2)`, [rows[0].id, text]);
+}
+
+// ---- 頼まれごと ----
+
+export type Request = { id: number; kind: "remind" | "research"; what: string; due_at: string | null; created_at: string };
+
+export function openRequests(characterId: string): Promise<Request[]> {
+  return q<Request>(
+    `select id, kind, what, due_at, created_at from requests where character_id = $1 and status = 'open' order by coalesce(due_at, created_at)`,
+    [characterId],
+  );
+}
+
+/** 時刻になった「知らせて」の頼まれごとを、キャラの口調で会話の流れに届ける。1分ごとに呼ぶ */
+export async function deliverDueReminders(): Promise<number> {
+  const due = await q<Request & { character_id: string }>(
+    `update requests set status = 'sending' where id in (
+       select id from requests where status = 'open' and kind = 'remind' and due_at <= now() order by due_at limit 10
+     ) returning id, character_id, kind, what, due_at, created_at`,
+  );
+  let n = 0;
+  for (const r of due) {
+    try {
+      const c = await getCharacterRow(r.character_id);
+      if (!c) continue;
+      const p = c.profile;
+      const user = await q<{ name: string; call_name: string }>(`select name, call_name from app_user where id = 1`);
+      const call = userCall(p, user[0]?.name ?? "", user[0]?.call_name ?? "");
+      const late = Date.now() - Date.parse(r.due_at!) > 10 * 60 * 1000;
+      const res = await ai().messages.create({
+        model: "claude-haiku-5-5",
+        max_tokens: 300,
+        messages: [
+          {
+            role: "user",
+            content: `あなたは「${p.identity.name}」。${p.identity.background}
+一人称「${p.speech.firstPerson}」、相手の呼び名「${call}」、語尾のくせ「${p.speech.endings || "自然に"}」、${p.speech.politeness === "polite" ? "です・ます調" : "くだけた話し言葉"}。
+話し方の例：${p.speech.samples.map((x) => `「${x}」`).join(" ") || "なし"}
+
+相手に頼まれていたこと：${r.what}
+約束の時刻：${jst(r.due_at!).label}${late ? "（少し遅れてしまった）" : ""}
+いま：${jst(new Date()).label}
+
+約束どおり、相手に知らせる短いメッセージを1つだけ書いてください。1〜2文、話し言葉。チャットに届くので、絵文字や記号は使わない。メッセージの本文だけを出力する。`,
+          },
+        ],
+      });
+      const text = res.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim() || r.what;
+      await postToThread(r.character_id, text);
+      await addLifeEvent(r.character_id, "request_done", `${r.what}：${text}`);
+      await q(`update requests set status = 'done', result = $2, done_at = now() where id = $1`, [r.id, text]);
+      n++;
+    } catch (e) {
+      console.error("deliverDueReminders", e);
+      await q(`update requests set status = 'open' where id = $1`, [r.id]);
+    }
+  }
+  return n;
 }

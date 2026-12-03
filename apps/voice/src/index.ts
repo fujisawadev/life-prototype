@@ -1,6 +1,6 @@
 import http from "node:http";
 import { WebSocketServer } from "ws";
-import { ensureSchema, heartbeatAllWorlds } from "@cp/core";
+import { deliverDueReminders, ensureSchema, heartbeatAllWorlds } from "@cp/core";
 import { handleBrowser } from "./browser";
 import { handleDevice } from "./device";
 import { handleActivate, handleOta } from "./ota";
@@ -64,6 +64,8 @@ ensureSchema()
     const tick = () => heartbeatAllWorlds().catch((e) => console.error("heartbeatAllWorlds", e));
     setTimeout(tick, 10000);
     setInterval(tick, 30 * 60 * 1000);
+    // 頼まれた時刻になった「知らせて」を、1分ごとに確かめて届ける
+    setInterval(() => deliverDueReminders().catch((e) => console.error("deliverDueReminders", e)), 60 * 1000);
   })
   .catch((e) => {
     console.error("DB の準備に失敗", e);

@@ -444,6 +444,7 @@ type LifeView = {
   soul?: { being: string; drives: string[]; norms: string[] };
   state: { mood?: { label: string; why: string } | null; doing?: { what: string } | null; heartbeatAt?: string; inner?: InnerV };
   notes: NoteRow[];
+  requests?: Array<{ id: number; kind: string; what: string; dueLabel: string }>;
   history: Array<{ at: string; cause: string; inner: InnerV }>;
   events: LifeEv[];
 };
@@ -458,6 +459,8 @@ const KIND: Record<string, string> = {
   talk: "話した",
   talk_out: "話しかけた",
   self: "自分のこと",
+  request: "頼まれた",
+  request_done: "頼まれごと",
 };
 const NOTE_KIND: Record<string, string> = { note: "ノート", project: "やりかけ", collection: "コレクション" };
 const jstParts = (iso: string) => {
@@ -529,6 +532,17 @@ function LifeTab({ characterId, onAfter }: { characterId: string; onAfter: () =>
       </div>
 
       {view.state.inner && <InnerPanel inner={view.state.inner} history={view.history} />}
+
+      <div>
+        <p className="mb-2 text-sm font-bold text-ink">頼まれていること</p>
+        {!view.requests?.length && <p className="text-xs text-note">いまはありません</p>}
+        {view.requests?.map((r) => (
+          <p key={r.id} className="border-b border-line py-1.5 text-sm text-ink">
+            ・{r.what}
+            <span className="ml-2 text-xs text-note">{r.kind === "remind" ? `${r.dueLabel} に知らせる` : "調べている"}</span>
+          </p>
+        ))}
+      </div>
 
       <div>
         <p className="mb-2 text-sm font-bold text-ink">話したいことリスト</p>

@@ -16,6 +16,8 @@ export {
   heartbeat,
   heartbeatWorld,
   heartbeatAllWorlds,
+  deliverDueReminders,
+  openRequests,
   worldNow,
   worldOfCharacter,
   recentLife,
