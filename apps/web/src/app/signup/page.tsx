@@ -10,10 +10,10 @@ export default function Signup() {
   const [email, setEmail] = useState("");
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-6 py-10">
-      <Link href="/" className="font-mont text-lg font-black tracking-[0.2em] text-ink">CORE</Link>
+      <Link href="/" className="font-mont text-lg font-black tracking-[0.2em] text-ink">SOTTO</Link>
       <p className="label mt-10">SIGN UP</p>
       <h1 className="mt-2 text-2xl font-black text-ink">アカウントを作る</h1>
-      <p className="mt-2 text-sm text-sub">記憶と設定は、このアカウントに保存されます。コアや器を替えても、相手は続きます。</p>
+      <p className="mt-2 text-sm text-sub">記憶と設定は、このアカウントに保存されます。本体やアクセサリを替えても、相手は続きます。</p>
       <form
         className="mt-8 space-y-4"
         onSubmit={(e) => {

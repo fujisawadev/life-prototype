@@ -36,13 +36,13 @@ export default function Activate() {
 
   const steps = [
     {
-      title: "コアを組み立てる",
+      title: "Sotto を組み立てる（試作機）",
       body: "画面のある小さな本体（AtomS3R）を、スピーカーの台（Echo Base）の上に重ねて差し込みます。",
       ph: "AtomS3R を Echo Base に重ねる手元の写真",
     },
     {
       title: "電源を入れる",
-      body: "台（Echo Base）側の USB-C に電源をつなぎます。画面に Wi-Fi の設定の案内が出たら次へ。出ないときは、画面（ボタン）を押したまま電源をつなぎ直します。",
+      body: "台（Echo Base）側の USB-C に電源をつなぎます。画面に Wi-Fi の設定の案内が出たら次へ。出ないときは、起動している間に画面（ボタン）を1回押して離します。それでも出なければ、1分ほど待つと設定の案内に切り替わります。",
       ph: "台の USB-C に電源をつないだ写真",
     },
     {
@@ -52,7 +52,7 @@ export default function Activate() {
     },
     {
       title: "番号を入れる",
-      body: "コアの画面に6桁の番号が出て、声でも読み上げます。その番号を入れてください。",
+      body: "Sotto の画面に6桁の番号が出て、声でも読み上げます。その番号を入れてください。",
       ph: "",
     },
   ];
@@ -60,11 +60,11 @@ export default function Activate() {
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-6 py-8">
       <div className="mb-6 flex items-center justify-between">
-        <span className="font-mont text-base font-black tracking-[0.2em] text-ink">CORE</span>
-        <Link href="/home" className="text-xs text-sub underline">コアなしで試す</Link>
+        <span className="font-mont text-base font-black tracking-[0.2em] text-ink">SOTTO</span>
+        <Link href="/home" className="text-xs text-sub underline">本体なしで試す</Link>
       </div>
       <p className="label">ACTIVATE</p>
-      <h1 className="mt-2 text-2xl font-black text-ink">{step < 4 ? `コアと${name}をつなぐ` : "つながりました"}</h1>
+      <h1 className="mt-2 text-2xl font-black text-ink">{step < 4 ? `Sotto と${name}をつなぐ` : "つながりました"}</h1>
 
       {step < 4 && (
         <>
@@ -122,7 +122,7 @@ export default function Activate() {
 
       {step === 4 && (
         <div className="flex flex-1 flex-col">
-          <p className="mt-3 text-sm leading-7">コアのボタンを押して、{name}に話しかけてみてください。最初のひと言は、{name}から話しかけてきます。</p>
+          <p className="mt-3 text-sm leading-7">Sotto のボタンを押して、{name}に話しかけてみてください。最初のひと言は、{name}から話しかけてきます。</p>
           <div className="ph mt-6 aspect-square">写真：棚の子が「はじめまして」と話している</div>
           <button className="btn mt-auto w-full" onClick={() => router.push("/home")}>ホームへ</button>
         </div>

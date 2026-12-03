@@ -108,3 +108,77 @@ body {
 input[type="range"] {
   accent-color: var(--color-ink);
 }
+
+/* ---- v2：ブランドの見た目（Sotto） ---- */
+:root {
+  --shadow-soft: 0 1px 2px rgba(28, 28, 27, 0.04), 0 8px 24px rgba(28, 28, 27, 0.06);
+}
+body {
+  background: #fff;
+}
+.surface {
+  background: var(--color-paper);
+}
+.tile {
+  border-radius: 20px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: var(--shadow-soft);
+}
+.photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.h-display {
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: var(--color-ink);
+  line-height: 1.15;
+}
+.eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-accent);
+  letter-spacing: 0.08em;
+}
+.demo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #8a5a00;
+  background: #fff4d6;
+  border: 1px solid #f3dfa6;
+  white-space: nowrap;
+}
+.seg {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--color-paper2);
+}
+.seg button {
+  flex: 1;
+  border-radius: 999px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--color-sub);
+}
+.seg button[data-on="true"] {
+  background: #fff;
+  color: var(--color-ink);
+  font-weight: 700;
+  box-shadow: 0 1px 3px rgba(28, 28, 27, 0.08);
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}

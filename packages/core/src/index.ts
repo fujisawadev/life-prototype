@@ -32,3 +32,4 @@ export {
 export { getWeather, weatherText, type Weather } from "./weather";
 export { WORLDS, SOULS, type World, type WorldSetting, type Soul } from "./worlds";
 export { DEFAULT_INNER, describeInner, describeRelation, stageOf, STAGE_LABELS, type Inner } from "./inner";
+export { generateProfile } from "./generate";

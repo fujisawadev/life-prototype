@@ -6,64 +6,10 @@ import { CharacterStep, STEP_META, type EditorStep } from "@/components/Characte
 import { api, voiceWsUrl, type AppState, type Profile, type Settings } from "@/lib/client";
 import { useTalk } from "@/lib/useTalk";
 
-type Tab = "talk" | "life" | "diary" | "memory" | "settings" | "logs";
 type Mem = { id: number; kind: string; text: string; created_at: string };
-const STAGES = ["出会ったばかり", "知り合い", "なじんできた", "仲良し", "相棒"];
+export const STAGES = ["出会ったばかり", "知り合い", "なじんできた", "仲良し", "相棒"];
 
-export default function Home() {
-  const [state, setState] = useState<AppState>();
-  const [tab, setTab] = useState<Tab>("talk");
-  const reload = useCallback(() => api<AppState>("/api/state").then(setState), []);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  if (!state) return <main className="p-10 text-sm text-sub">読み込み中…</main>;
-  const active = state.characters.find((c) => c.id === state.settings.activeCharacterId) ?? state.characters[0];
-
-  return (
-    <main className="mx-auto flex h-dvh w-full max-w-md flex-col">
-      <header className="flex items-center gap-3 border-b border-line px-5 py-3">
-        <div className="ph h-10 w-10 shrink-0 !rounded-full !p-0 text-[9px]">画像</div>
-        <div className="flex-1">
-          <p className="text-base font-bold leading-tight text-ink">{active.name}</p>
-          <p className="text-xs text-sub">
-            {active.state.doing?.what ? `${active.state.doing.what}・${active.state.mood?.label ?? ""}` : `${STAGES[active.state.stage ?? 0]}・話した日 ${active.state.talkDays ?? 0}日`}
-          </p>
-        </div>
-        <Link href="/" className="font-mont text-xs font-black tracking-[0.2em] text-ink">CORE</Link>
-      </header>
-
-      <div className="flex-1 overflow-y-auto">
-        {tab === "talk" && <TalkTab state={state} characterId={active.id} onAfter={reload} />}
-        {tab === "life" && <LifeTab characterId={active.id} onAfter={reload} />}
-        {tab === "diary" && <DiaryTab characterId={active.id} />}
-        {tab === "memory" && <MemoryTab characterId={active.id} />}
-        {tab === "settings" && <SettingsTab state={state} onChange={reload} />}
-        {tab === "logs" && <LogsTab />}
-      </div>
-
-      <nav className="grid grid-cols-6 border-t border-line bg-paper text-[11px]">
-        {(
-          [
-            ["talk", "話す"],
-            ["life", "暮らし"],
-            ["diary", "日記"],
-            ["memory", "覚えて"],
-            ["settings", "設定"],
-            ["logs", "記録"],
-          ] as Array<[Tab, string]>
-        ).map(([t, label]) => (
-          <button key={t} className={`py-3 ${tab === t ? "font-bold text-ink" : "text-note"}`} onClick={() => setTab(t)}>
-            {label}
-          </button>
-        ))}
-      </nav>
-    </main>
-  );
-}
-
-function TalkTab(props: { state: AppState; characterId: string; onAfter: () => void }) {
+export function TalkTab(props: { state: AppState; characterId: string; onAfter: () => void }) {
   const talk = useTalk(voiceWsUrl(props.state.voiceWs), props.characterId);
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -127,7 +73,7 @@ function TalkTab(props: { state: AppState; characterId: string; onAfter: () => v
               {m.text}
               <p className="mt-1 font-mont text-[10px] text-note">
                 {new Date(m.created_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                {m.source === "haru" ? "・ハルから話しかけた" : m.source === "device" ? "・本体" : ""}
+                {m.source === "haru" ? "・向こうから" : m.source === "device" ? "・本体" : ""}
               </p>
             </div>
           </div>
@@ -163,12 +109,12 @@ function TalkTab(props: { state: AppState; characterId: string; onAfter: () => v
         <div ref={bottom} />
       </div>
 
-      <div className="sticky bottom-0 border-t border-line bg-paper px-5 pb-4 pt-3">
+      <div className="sticky bottom-[61px] z-10 border-t border-line bg-white px-5 pb-4 pt-3">
         <p className="mb-2 text-center text-xs text-sub">{talk.error || statusLabel[talk.status]}</p>
         <div className="flex justify-center">
           <button
             aria-label="押して話す"
-            className={`h-20 w-20 rounded-full transition-all ${talk.status === "listening" ? "scale-110 bg-accent" : "bg-ink"} disabled:opacity-30`}
+            className={`h-16 w-16 rounded-full shadow-lg transition-all ${talk.status === "listening" ? "scale-110 bg-accent" : "bg-ink"} disabled:opacity-30`}
             disabled={talk.status === "connecting" || talk.status === "thinking" || talk.status === "error"}
             style={{ touchAction: "none", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" }}
             onContextMenu={(e) => e.preventDefault()}
@@ -179,7 +125,7 @@ function TalkTab(props: { state: AppState; characterId: string; onAfter: () => v
             onPointerUp={up}
             onPointerCancel={up}
           >
-            <span className="font-mont text-xs font-bold tracking-widest text-paper">{talk.status === "listening" ? "…" : "TALK"}</span>
+            <span className="text-xs font-bold tracking-widest text-paper">{talk.status === "listening" ? "…" : "話す"}</span>
           </button>
         </div>
         <form
@@ -201,7 +147,7 @@ function TalkTab(props: { state: AppState; characterId: string; onAfter: () => v
   );
 }
 
-function DiaryTab({ characterId }: { characterId: string }) {
+export function DiaryTab({ characterId }: { characterId: string }) {
   const [diary, setDiary] = useState<Mem[]>();
   useEffect(() => {
     api<{ diary: Mem[] }>(`/api/memories?characterId=${characterId}`).then((r) => setDiary(r.diary));
@@ -221,7 +167,7 @@ function DiaryTab({ characterId }: { characterId: string }) {
   );
 }
 
-function MemoryTab({ characterId }: { characterId: string }) {
+export function MemoryTab({ characterId }: { characterId: string }) {
   const [mem, setMem] = useState<{ facts: Mem[]; summaries: Mem[] }>();
   const load = useCallback(
     () => api<{ facts: Mem[]; summaries: Mem[] }>(`/api/memories?characterId=${characterId}`).then(setMem),
@@ -264,7 +210,7 @@ function MemoryTab({ characterId }: { characterId: string }) {
   );
 }
 
-function SettingsTab({ state, onChange }: { state: AppState; onChange: () => void }) {
+export function SettingsTab({ state, onChange }: { state: AppState; onChange: () => void }) {
   const active = state.characters.find((c) => c.id === state.settings.activeCharacterId) ?? state.characters[0];
   const [profile, setProfile] = useState<Profile>(active.profile);
   const [open, setOpen] = useState<EditorStep | null>(null);
@@ -331,14 +277,14 @@ function SettingsTab({ state, onChange }: { state: AppState; onChange: () => voi
             <option value="rarely">めったに呼ばない</option>
           </select>
         </Row>
-        <Toggle label="向こうから話しかける" hint="コアにつないだとき、前回の続きから話しかけてくる" on={state.settings.openingFromMemory} onChange={(v) => setS({ openingFromMemory: v })} />
+        <Toggle label="向こうから話しかける" hint="つないだとき、前回の続きから話しかけてくる" on={state.settings.openingFromMemory} onChange={(v) => setS({ openingFromMemory: v })} />
         <Toggle label="セーフティーモード" hint="子どもが使うとき用。話さない話題を決め、引き止めない" on={state.settings.safetyMode} onChange={(v) => setS({ safetyMode: v })} />
       </section>
 
       <section className="space-y-3">
         <p className="label">DEVICES</p>
         {state.devices.filter((d) => d.activated_at).length === 0 && (
-          <Link href="/activate" className="card block text-sm text-ink">コアをつなぐ →</Link>
+          <Link href="/activate" className="card block text-sm text-ink">Sotto をつなぐ →</Link>
         )}
         {state.devices
           .filter((d) => d.activated_at)
@@ -356,13 +302,13 @@ function SettingsTab({ state, onChange }: { state: AppState; onChange: () => voi
               <p className="mt-1 text-xs text-note">最後に話した：{d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("ja-JP") : "まだ"}</p>
             </div>
           ))}
-        <Link href="/activate" className="text-xs text-sub underline">別のコアを追加する</Link>
+        <Link href="/activate" className="text-xs text-sub underline">別の Sotto を追加する</Link>
       </section>
     </div>
   );
 }
 
-function Row(props: { label: string; hint?: string; children: React.ReactNode }) {
+export function Row(props: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between gap-4">
       <div>
@@ -374,7 +320,7 @@ function Row(props: { label: string; hint?: string; children: React.ReactNode })
   );
 }
 
-function Toggle(props: { label: string; hint?: string; on: boolean; onChange: (v: boolean) => void }) {
+export function Toggle(props: { label: string; hint?: string; on: boolean; onChange: (v: boolean) => void }) {
   return (
     <Row label={props.label} hint={props.hint}>
       <button className={`relative h-7 w-12 shrink-0 rounded-full transition ${props.on ? "bg-ink" : "bg-line"}`} onClick={() => props.onChange(!props.on)}>
@@ -386,7 +332,7 @@ function Toggle(props: { label: string; hint?: string; on: boolean; onChange: (v
 
 type LogTurn = { id: number; role: string; text: string; metrics: Record<string, number | string> | null; created_at: string; source: string };
 
-function LogsTab() {
+export function LogsTab() {
   const [data, setData] = useState<{ turns: LogTurn[]; totals: { cost: number; turns: number } }>();
   useEffect(() => {
     api<{ turns: LogTurn[]; totals: { cost: number; turns: number } }>("/api/logs").then(setData);
@@ -468,7 +414,7 @@ const jstParts = (iso: string) => {
   return { date: j.slice(0, 10), hm: j.slice(11, 16) };
 };
 
-function LifeTab({ characterId, onAfter }: { characterId: string; onAfter: () => void }) {
+export function LifeTab({ characterId, onAfter }: { characterId: string; onAfter: () => void }) {
   const [view, setView] = useState<LifeView>();
   const [busy, setBusy] = useState<string>();
   const [showSoul, setShowSoul] = useState(false);
@@ -621,7 +567,7 @@ function Bar({ label, value, min = 0, max = 100, hint }: { label: string; value:
   );
 }
 
-function InnerPanel({ inner, history }: { inner: InnerV; history: Array<{ at: string; cause: string; inner: InnerV }> }) {
+export function InnerPanel({ inner, history }: { inner: InnerV; history: Array<{ at: string; cause: string; inner: InnerV }> }) {
   const [open, setOpen] = useState(false);
   const d = (a: number, b: number) => (a === b ? "" : `${b > a ? "+" : ""}${b - a}`);
   return (

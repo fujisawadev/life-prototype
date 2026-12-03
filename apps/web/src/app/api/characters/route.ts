@@ -6,7 +6,7 @@ export async function POST(req: Request) {
   const body = (await req.json()) as { id?: string; preset?: string; profile: Profile; activate?: boolean };
   const id = body.id || `c-${randomUUID().slice(0, 8)}`;
   await q(
-    `insert into characters (id, name, preset, profile) values ($1, $2, $3, $4)
+    `insert into characters (id, name, preset, profile, world_id) values ($1, $2, $3, $4, 'here')
      on conflict (id) do update set name = $2, profile = $4, updated_at = now()`,
     [id, body.profile.identity.name, body.preset ?? null, JSON.stringify(body.profile)],
   );

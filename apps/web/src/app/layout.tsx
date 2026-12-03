@@ -6,8 +6,8 @@ const noto = Noto_Sans_JP({ variable: "--font-noto", weight: ["400", "500", "700
 const montserrat = Montserrat({ variable: "--font-mont", subsets: ["latin"], weight: ["500", "700", "900"] });
 
 export const metadata: Metadata = {
-  title: "コア｜好きな子が、話しはじめる。",
-  description: "フィギュアにも、ぬいぐるみにも。小さなコアを付けるだけで、好きな子が話し相手になる（試作）",
+  title: "Sotto（仮）｜好きな子が、話しはじめる。",
+  description: "フィギュアにも、ぬいぐるみにも。小さな Sotto をそばに置くだけで、好きな子が話し相手になる（試作）",
 };
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#FAFAF8" };
