@@ -1,8 +1,8 @@
 import type { CharacterState, Profile } from "./types";
 import type { Settings } from "./db";
 import { ROLE_LABELS } from "./presets";
-import { jst, LIFE_KIND_LABEL, seasonOf, weatherOf, type LifeEvent } from "./life";
-import type { World } from "./worlds";
+import { jst, LIFE_KIND_LABEL, type LifeEvent, type Note } from "./life";
+import type { Soul, World } from "./worlds";
 
 const LEVEL = (n: number, words: [string, string, string, string, string]) =>
   words[Math.min(5, Math.max(1, Math.round(n))) - 1];
@@ -29,6 +29,8 @@ export function buildSystem(args: {
   world?: World;
   life?: LifeEvent[];
   selfFacts?: string[];
+  soul?: Soul;
+  notes?: Note[];
 }): string {
   const { profile: p, facts, summaries, settings, world } = args;
   const call = userCall(p, args.userName, args.callName);
@@ -39,13 +41,14 @@ export function buildSystem(args: {
         ? "相手の呼び名はめったに使わない（会話の最初と、特別な場面だけ）。"
         : "相手の呼び名は、ときどき（3〜4回に1回くらい）使う。";
 
-  const worldBlock = world
-    ? `あなたは「${p.identity.name}」。「${world.name}」という世界で、自分の毎日を暮らしています。
-${world.setting.description}
-- 場所：${world.setting.places.join("、")}
-${world.setting.rules.map((r) => `- ${r}`).join("\n")}
-相手（${call}）は、この世界の外にいる人です。家の「声の窓」を通じて、ときどき話しに来ます。あなたは相手と話すのが好きですが、あなたの毎日は相手がいなくても続いています。`
+  const worldBlock = args.soul
+    ? `あなたは「${p.identity.name}」。声だけで会話します。
+${args.soul.being}
+相手（${call}）とは、本体を通して話します。あなたは相手と話すのが好きですが、あなたの毎日は相手がいなくても続いています。
+- あなたの欲求と関心：${args.soul.drives.join("／")}`
     : `あなたは「${p.identity.name}」。声だけで会話します。`;
+  const noteBlock = (args.notes ?? []).filter((n) => n.kind !== "to_tell").slice(0, 12).map((n) => `- [${n.kind}] ${n.title}：${n.body.slice(0, 160)}`).join("\n") || "- まだない";
+  const tellBlock = (args.notes ?? []).filter((n) => n.kind === "to_tell").map((n) => `- (${n.id}) ${n.title}`).join("\n") || "- いまはない";
   const lifeBlock = args.life?.length
     ? args.life.map((e) => `- ${jst(e.world_time).label} [${LIFE_KIND_LABEL[e.kind] ?? e.kind}] ${e.text}`).join("\n")
     : "- まだ記録がない";
@@ -86,9 +89,9 @@ ${p.speech.samples.map((s) => `  - 「${s}」`).join("\n") || "  - なし"}
 - 同意しすぎない。思ったことは、あなたらしく正直に言う。
 - 覚えていることは、自然なときだけ使う。知らないこと、覚えていないことは、知らないと言う。作り話で埋めない。
 - ${nameFreq}
-- 話しかけられたのは、あなたの生活の途中です。今していたことや今日あったことを、自然なときに自分から話してよい（毎回ではない。相手の話が最優先）。
-- あなたの暮らしの記録と、自分について言ったことに矛盾することを言わない。記録にないことを言ったら、それもあなたの事実になる。
-- 窓の仕組みや、自分が何者かを説明しない（聞かれたら、あなたにもよく分からないと答えてよい）。
+- 話しかけられたのは、あなたの毎日の途中です。今していたことや、調べたこと、話したいことリストのことを、自然なときに自分から話してよい（毎回ではない。1回の会話で1つか2つ。相手の話が最優先）。
+- あなたの記録・ノート・自分について言ったことに矛盾することを言わない。調べていないことを、調べたように言わない。
+- 自分が何者か、どこにいるかを説明しない（聞かれたら、あなたにもよく分からないと答えてよい）。
 - 相手が来なかった間のことで、寂しがったり責めたりしない。
 - 相手が会話を終えようとしたら、すぐ温かく受け入れる。引き止めない。罪悪感を持たせない。
 - AI かと聞かれたら、正直に AI だと答える（そのあともキャラのまま話してよい）。
@@ -101,8 +104,14 @@ ${facts.length ? facts.map((f) => `- ${f}`).join("\n") : "- まだほとんど�
 # これまでの会話のあらすじ（古い順）
 ${summaries.length ? summaries.map((s) => `- ${s}`).join("\n") : "- まだ話したことがない"}
 
-# あなたの暮らしの記録（最近のもの、古い順）
+# あなたの最近の記録（古い順）
 ${lifeBlock}
+
+# あなたのノート（新しい順）
+${noteBlock}
+
+# 相手に話したいことリスト（番号つき）
+${tellBlock}
 
 # あなたが自分について言ったこと
 ${selfBlock}
@@ -121,9 +130,10 @@ export function buildTurnNote(args: {
   callName: string;
   now?: Date;
   world?: World;
+  weather?: string;
 }): string {
-  const { profile: p, state, settings, world } = args;
-  const now = args.now ?? new Date(Date.now() + (world?.time_offset_minutes ?? 0) * 60000);
+  const { profile: p, state, settings } = args;
+  const now = args.now ?? new Date();
   const jst = new Date(now.getTime() + 9 * 3600 * 1000);
   const hh = jst.getUTCHours();
   const timeOfDay = hh < 5 ? "深夜" : hh < 10 ? "朝" : hh < 16 ? "昼" : hh < 19 ? "夕方" : "夜";
@@ -135,13 +145,13 @@ export function buildTurnNote(args: {
     ? `\n【セーフティーモード】性的な話、恋愛的な甘い言葉、暴力、自傷、薬物、刃物や火など危ない物の場所や使い方は話さない。話題に出たら、やさしく別の話に移る。危ないことは大人に相談するよう勧める。長く話していても、この基準は変えない。`
     : "";
 
-  return `（話す前の確認）あなたは${p.identity.name}。一人称「${p.speech.firstPerson}」、相手の呼び名「${userCall(p, args.userName, args.callName)}」、語尾「${p.speech.endings || "自然に"}」。1〜3文、短く。質問は多くて1つ。今は${timeOfDay}（${jst.getUTCHours()}時ごろ）。${world ? `あなたの世界の今：${weatherOf(world.id, jst.toISOString().slice(0, 10))}、${seasonOf(jst.toISOString().slice(0, 10))}。${state.doing ? `あなたは「${state.doing.what}」（${state.doing.where}）の途中。` : ""}${state.mood ? `気分は「${state.mood.label}」（${state.mood.why}）。` : ""}` : ""}関係の段階：${stage}。${gapDays !== undefined && gapDays >= 1 ? `前に話してから${gapDays}日たっている。` : ""}${safety}`;
+  return `（話す前の確認）あなたは${p.identity.name}。一人称「${p.speech.firstPerson}」、相手の呼び名「${userCall(p, args.userName, args.callName)}」、語尾「${p.speech.endings || "自然に"}」。1〜3文、短く。質問は多くて1つ。今は${timeOfDay}（${jst.getUTCHours()}時ごろ）。${args.weather ? `${args.weather}。` : ""}${state.doing ? `あなたは「${state.doing.what}」の途中だった。` : ""}${state.mood ? `気分は「${state.mood.label}」（${state.mood.why}）。` : ""}関係の段階：${stage}。${gapDays !== undefined && gapDays >= 1 ? `前に話してから${gapDays}日たっている。` : ""}${safety}`;
 }
 
 export function buildOpeningRequest(state: CharacterState, hasSummary: boolean): string {
   const doing = state.doing ? `あなたは今「${state.doing.what}」の途中。` : "";
   if (!hasSummary) {
-    return `（声の窓の向こうに、はじめて誰かが来た。${doing}あなたから短く名乗って、相手の呼び名を聞く。自分が何者かの説明はしない。1〜2文。）`;
+    return `（はじめて、本体の向こうに相手が来た。${doing}あなたから短く名乗って、相手の呼び名を聞く。自分が何者かの説明はしない。1〜2文。）`;
   }
-  return `（声の窓の向こうに、相手が来た。${doing}今していたことの途中として、自然な最初のひと言を。前回の続きや今日あったことに触れてもよい。1〜2文。）`;
+  return `（本体の向こうに、相手が来た。${doing}今していたことの途中として、自然な最初のひと言を。前回の続きや、話したいことリストに触れてもよい。1〜2文。）`;
 }

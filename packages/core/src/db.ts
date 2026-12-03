@@ -90,6 +90,16 @@ create table if not exists life_events (
   created_at timestamptz default now()
 );
 create index if not exists life_events_char_time on life_events (character_id, world_time desc);
+create table if not exists notes (
+  id serial primary key,
+  character_id text references characters(id),
+  kind text not null,
+  title text not null,
+  body text not null default '',
+  status text not null default 'open',
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
 `;
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -127,9 +137,13 @@ async function init(): Promise<void> {
       JSON.stringify(w.setting),
     ]);
     for (const cid of w.residents) {
-      await p.query(`update characters set world_id = $2 where id = $1 and world_id is null`, [cid, w.id]);
+      await p.query(`update characters set world_id = $2 where id = $1 and (world_id is null or world_id = 'hidamari')`, [cid, w.id]);
     }
   }
+  // 架空の世界（ひだまりの丘）でつくった暮らしは、現実同期の設計と矛盾するので消す
+  await p.query(`delete from life_events where world_id = 'hidamari'`);
+  await p.query(`update characters set state = state - 'doing' - 'mood' - 'lifeUntil' where state ? 'lifeUntil' and not (state ? 'heartbeatAt')`);
+  await p.query(`delete from worlds where id = 'hidamari' and not exists (select 1 from characters where world_id = 'hidamari')`);
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     await p.query(`insert into settings (key, value) values ($1, $2) on conflict do nothing`, [
       key,

@@ -63,8 +63,10 @@ export type CharacterState = {
   mood?: { label: string; why: string };
   /** 生活：今していること */
   doing?: { what: string; where: string };
-  /** 生活：どの世界時刻まで生活を進めたか（ISO） */
+  /** 生活：どの世界時刻まで生活を進めたか（旧版。使わない） */
   lifeUntil?: string;
+  /** 自律：最後に起きた時刻（ISO） */
+  heartbeatAt?: string;
 };
 
 export type Character = {

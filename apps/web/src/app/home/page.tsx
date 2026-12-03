@@ -28,7 +28,7 @@ export default function Home() {
         <div className="flex-1">
           <p className="text-base font-bold leading-tight text-ink">{active.name}</p>
           <p className="text-xs text-sub">
-            {active.state.doing ? `${active.state.doing.what}・${active.state.mood?.label ?? ""}` : `${STAGES[active.state.stage ?? 0]}・話した日 ${active.state.talkDays ?? 0}日`}
+            {active.state.doing?.what ? `${active.state.doing.what}・${active.state.mood?.label ?? ""}` : `${STAGES[active.state.stage ?? 0]}・話した日 ${active.state.talkDays ?? 0}日`}
           </p>
         </div>
         <Link href="/" className="font-mont text-xs font-black tracking-[0.2em] text-ink">CORE</Link>
@@ -408,20 +408,26 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 type LifeEv = { id: number; world_time: string; kind: string; text: string };
+type NoteRow = { id: number; kind: string; title: string; body: string; updated_at: string };
 type LifeView = {
-  world: { name: string; nowLabel: string; weather: string; season: string; offsetMinutes: number; setting: { description: string; places: string[]; rules: string[] } } | null;
-  state: { mood?: { label: string; why: string }; doing?: { what: string; where: string } };
+  world: { name: string; location: string; nowLabel: string; season: string; weather: string } | null;
+  soul?: { being: string; drives: string[]; norms: string[] };
+  state: { mood?: { label: string; why: string } | null; doing?: { what: string } | null; heartbeatAt?: string };
+  notes: NoteRow[];
   events: LifeEv[];
 };
 const KIND: Record<string, string> = {
-  plan: "予定",
   action: "したこと",
-  event: "出来事",
   thought: "考えた",
-  talk: "窓で話した",
+  feeling: "感じた",
+  search: "調べた",
+  note: "ノート",
+  to_tell: "話したいこと",
+  rest: "何もしない",
+  talk: "話した",
   self: "自分のこと",
-  skip: "時間が飛んだ",
 };
+const NOTE_KIND: Record<string, string> = { note: "ノート", project: "やりかけ", collection: "コレクション" };
 const jstParts = (iso: string) => {
   const j = new Date(Date.parse(iso) + 9 * 3600 * 1000).toISOString();
   return { date: j.slice(0, 10), hm: j.slice(11, 16) };
@@ -430,15 +436,16 @@ const jstParts = (iso: string) => {
 function LifeTab({ characterId, onAfter }: { characterId: string; onAfter: () => void }) {
   const [view, setView] = useState<LifeView>();
   const [busy, setBusy] = useState<string>();
-  const [showWorld, setShowWorld] = useState(false);
+  const [showSoul, setShowSoul] = useState(false);
+  const [openNote, setOpenNote] = useState<number>();
   const load = useCallback(() => api<LifeView>(`/api/life?characterId=${characterId}`).then(setView), [characterId]);
   useEffect(() => {
     void load();
   }, [load]);
-  const advance = async (minutes: number, label: string) => {
-    setBusy(label);
+  const wake = async () => {
+    setBusy("wake");
     try {
-      await api("/api/life/advance", { method: "POST", json: { minutes, characterId } });
+      await api("/api/life/advance", { method: "POST", json: { characterId } });
       await load();
       onAfter();
     } finally {
@@ -446,99 +453,106 @@ function LifeTab({ characterId, onAfter }: { characterId: string; onAfter: () =>
     }
   };
   if (!view) return <p className="p-5 text-sm text-sub">読み込み中…</p>;
-  if (!view.world) return <p className="p-5 text-sm text-sub">この子はまだ世界に住んでいません。</p>;
+  if (!view.world) return <p className="p-5 text-sm text-sub">この子はまだ世界にいません。</p>;
   const w = view.world;
   const days = new Map<string, LifeEv[]>();
   for (const e of view.events) {
     const d = jstParts(e.world_time).date;
     days.set(d, [...(days.get(d) ?? []), e]);
   }
+  const tell = view.notes.filter((n) => n.kind === "to_tell");
+  const notes = view.notes.filter((n) => n.kind !== "to_tell");
   return (
     <div className="space-y-5 px-5 py-5">
       <div>
         <p className="label">LIFE</p>
-        <p className="mt-1 text-sm text-sub">話していない間も続いている、この子の暮らし。</p>
+        <p className="mt-1 text-sm text-sub">話していない間も、30分ごとに目を覚まして、自分で過ごし方を決めています。</p>
       </div>
       <div className="card space-y-2">
         <div className="flex items-baseline justify-between">
-          <p className="text-base font-bold text-ink">{w.name}</p>
+          <p className="text-base font-bold text-ink">{w.location}</p>
           <p className="font-mont text-xs text-accent">{w.nowLabel}</p>
         </div>
-        <p className="text-sm text-sub">{w.season}・{w.weather}{w.offsetMinutes > 0 ? `（早送り ${Math.round(w.offsetMinutes / 60 * 10) / 10}時間）` : ""}</p>
-        {view.state.doing && (
-          <p className="text-[15px] leading-7 text-ink">
-            いま：{view.state.doing.what}<span className="text-sub">（{view.state.doing.where}）</span>
-          </p>
-        )}
+        <p className="text-sm text-sub">{w.season}・{w.weather}</p>
+        {view.state.doing && <p className="text-[15px] leading-7 text-ink">いま：{view.state.doing.what}</p>}
         {view.state.mood && (
           <p className="text-sm text-ink">
             気分：{view.state.mood.label}<span className="text-sub">（{view.state.mood.why}）</span>
           </p>
         )}
-        <button className="text-xs text-sub underline" onClick={() => setShowWorld(!showWorld)}>{showWorld ? "世界の設定を閉じる" : "世界の設定を見る"}</button>
-        {showWorld && (
-          <div className="space-y-1 border-t border-line pt-2 text-xs leading-5 text-sub">
-            <p>{w.setting.description}</p>
-            <p>場所：{w.setting.places.join("、")}</p>
-            {w.setting.rules.map((r) => (
-              <p key={r}>・{r}</p>
-            ))}
+        <p className="text-xs text-note">最後に起きた：{view.state.heartbeatAt ? new Date(view.state.heartbeatAt).toLocaleString("ja-JP") : "まだ"}</p>
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <button className="chip" disabled={!!busy} onClick={wake}>{busy === "wake" ? "起きて過ごしています…（1分ほど）" : "いま起こす"}</button>
+          <button className="text-xs text-sub underline" onClick={() => setShowSoul(!showSoul)}>{showSoul ? "魂を閉じる" : "この子の魂（欲求と規範）を見る"}</button>
+        </div>
+        {showSoul && view.soul && (
+          <div className="space-y-2 border-t border-line pt-2 text-xs leading-5 text-sub">
+            <p>{view.soul.being}</p>
+            <p className="font-bold text-ink">欲求と関心</p>
+            {view.soul.drives.map((d) => <p key={d}>・{d}</p>)}
+            <p className="font-bold text-ink">時間の使い方のきまり</p>
+            {view.soul.norms.map((n) => <p key={n}>・{n}</p>)}
           </div>
         )}
       </div>
+
       <div>
-        <p className="mb-2 text-sm font-bold text-ink">時間を進める</p>
-        <div className="flex flex-wrap gap-2">
-          {(
-            [
-              [0, "今に追いつく"],
-              [60, "＋1時間"],
-              [180, "＋3時間"],
-              [720, "＋半日"],
-              [1440, "＋1日"],
-            ] as Array<[number, string]>
-          ).map(([m, label]) => (
-            <button key={label} className="chip" disabled={!!busy} onClick={() => advance(m, label)}>
-              {busy === label ? "進めています…" : label}
+        <p className="mb-2 text-sm font-bold text-ink">話したいことリスト</p>
+        {tell.length === 0 && <p className="text-xs text-note">いまはありません</p>}
+        {tell.map((n) => <p key={n.id} className="border-b border-line py-1.5 text-sm text-ink">・{n.title}</p>)}
+      </div>
+
+      <div>
+        <p className="mb-2 text-sm font-bold text-ink">ノート</p>
+        {notes.length === 0 && <p className="text-xs text-note">まだありません</p>}
+        <div className="space-y-2">
+          {notes.map((n) => (
+            <button key={n.id} className="card block w-full !py-3 text-left" onClick={() => setOpenNote(openNote === n.id ? undefined : n.id)}>
+              <p className="text-sm text-ink"><span className="mr-2 text-[10px] text-accent">{NOTE_KIND[n.kind] ?? n.kind}</span>{n.title}</p>
+              {openNote === n.id && <p className="mt-2 whitespace-pre-wrap text-xs leading-6 text-sub">{n.body}</p>}
             </button>
           ))}
         </div>
-        <p className="mt-2 text-xs text-note">早送りした時間は戻せません。早送り中は、この世界の時計が現実より先に進みます。</p>
-        <button
-          className="mt-3 text-xs text-sub underline"
-          disabled={!!busy}
-          onClick={async () => {
-            if (!confirm("会話の記録（覚えていること・日記・窓で話した記録）を消して、出会う前に戻します。暮らしの記録は残ります。")) return;
-            setBusy("reset");
-            try {
-              await api("/api/life/reset", { method: "POST", json: { characterId } });
-              await load();
-              onAfter();
-            } finally {
-              setBusy(undefined);
-            }
-          }}
-        >
-          会話の記録を消して、出会う前に戻す
-        </button>
       </div>
-      {view.events.length === 0 && <p className="py-6 text-center text-sm text-note">まだ記録がありません。「今に追いつく」で暮らしが始まります。</p>}
-      {[...days.entries()].map(([d, evs]) => (
-        <div key={d}>
-          <p className="mb-2 font-mont text-xs text-accent">{Number(d.slice(5, 7))}/{Number(d.slice(8))}</p>
-          <div className="space-y-2">
-            {evs.map((e) => (
-              <div key={e.id} className={`flex gap-3 border-b border-line pb-2 ${e.kind === "talk" ? "rounded-lg bg-white px-2 pt-2 ring-1 ring-line" : ""}`}>
-                <span className="w-11 shrink-0 font-mont text-xs text-note">{jstParts(e.world_time).hm}</span>
-                <div className="flex-1">
-                  <span className="mr-2 text-[10px] text-sub">{KIND[e.kind] ?? e.kind}</span>
-                  <span className="text-sm leading-6 text-ink">{e.text}</span>
+
+      <div>
+        <p className="mb-2 text-sm font-bold text-ink">記録</p>
+        {view.events.length === 0 && <p className="py-4 text-center text-sm text-note">まだ記録がありません。「いま起こす」で始まります。</p>}
+        {[...days.entries()].map(([d, evs]) => (
+          <div key={d} className="mb-3">
+            <p className="mb-2 font-mont text-xs text-accent">{Number(d.slice(5, 7))}/{Number(d.slice(8))}</p>
+            <div className="space-y-2">
+              {evs.map((e) => (
+                <div key={e.id} className={`flex gap-3 border-b border-line pb-2 ${e.kind === "talk" ? "rounded-lg bg-white px-2 pt-2 ring-1 ring-line" : ""}`}>
+                  <span className="w-11 shrink-0 font-mont text-xs text-note">{jstParts(e.world_time).hm}</span>
+                  <div className="flex-1">
+                    <span className="mr-2 text-[10px] text-sub">{KIND[e.kind] ?? e.kind}</span>
+                    <span className="text-sm leading-6 text-ink">{e.text}</span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
+      </div>
+
+      <button
+        className="text-xs text-sub underline"
+        disabled={!!busy}
+        onClick={async () => {
+          if (!confirm("会話の記録（覚えていること・日記・話した記録）を消して、出会う前に戻します。ノートと暮らしの記録は残ります。")) return;
+          setBusy("reset");
+          try {
+            await api("/api/life/reset", { method: "POST", json: { characterId } });
+            await load();
+            onAfter();
+          } finally {
+            setBusy(undefined);
+          }
+        }}
+      >
+        会話の記録を消して、出会う前に戻す
+      </button>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import http from "node:http";
 import { WebSocketServer } from "ws";
-import { advanceAllWorlds, ensureSchema } from "@cp/core";
+import { ensureSchema, heartbeatAllWorlds } from "@cp/core";
 import { handleBrowser } from "./browser";
 import { handleDevice } from "./device";
 import { handleActivate, handleOta } from "./ota";
@@ -60,10 +60,10 @@ server.on("upgrade", (req, socket, head) => {
 ensureSchema()
   .then(() => {
     server.listen(PORT, () => console.log(`voice server :${PORT} stt=${sttAvailable()} tts=${ttsAvailable()}`));
-    // 話しかけられていない間も、実時間で生活を進める（15分ごと）
-    const tick = () => advanceAllWorlds().catch((e) => console.error("advanceAllWorlds", e));
-    setTimeout(tick, 5000);
-    setInterval(tick, 15 * 60 * 1000);
+    // 話しかけられていない間も、30分ごとにキャラを起こす（heartbeat）
+    const tick = () => heartbeatAllWorlds().catch((e) => console.error("heartbeatAllWorlds", e));
+    setTimeout(tick, 10000);
+    setInterval(tick, 30 * 60 * 1000);
   })
   .catch((e) => {
     console.error("DB の準備に失敗", e);

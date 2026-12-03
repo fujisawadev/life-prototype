@@ -1,73 +1,62 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { z } from "zod";
 import { q } from "./db";
 import type { Character, CharacterState } from "./types";
-import type { World } from "./worlds";
+import { getWeather, weatherText } from "./weather";
+import { DEFAULT_SOUL, SOULS, type Soul, type World } from "./worlds";
 
 /**
- * キャラの生活を進める仕組み。
- * ユーザーが話しかけていない間も、世界の時刻に合わせて「予定・行動・出来事・考えたこと」を積む。
- * 会話はこの生活の途中に起きる、ひとつの出来事として扱う。
+ * キャラの自律（heartbeat）。
+ * moltbook / OpenClaw と同じ考え方：定期的にキャラ自身を起こし、魂（欲求と規範）・自分のノート・
+ * 今の状況（現実の時刻と天気、最近の会話）を渡して「今、何をしたい？」と聞く。
+ * キャラは道具（ウェブ検索、ノート、話したいことリスト、記録）で行動するか、何もしない。
+ * 物語を外から書く係はいない。
  */
 
 let client: Anthropic | undefined;
 const ai = () => (client ??= new Anthropic());
 
-const LIFE_MODEL = "claude-haiku-5-5";
-/** これより短い間隔では生活を進めない（分） */
-const MIN_STEP_MIN = 20;
-/** 一度に進める最大の長さ（時間）。それより長い空白は、最後の30時間だけ生活を作る */
-const MAX_SPAN_H = 30;
+const HEARTBEAT_MODEL = "claude-sonnet-5-5";
+/** これより短い間隔では起こさない（分） */
+const MIN_INTERVAL_MIN = 25;
+const MAX_STEPS = 8;
 
 export type LifeEvent = {
   id: number;
   character_id: string;
   world_time: string;
-  kind: "plan" | "action" | "event" | "thought" | "talk" | "self" | "skip";
+  kind: string;
   text: string;
 };
 
+export type Note = { id: number; kind: string; title: string; body: string; status: string; updated_at: string };
+
 export const LIFE_KIND_LABEL: Record<string, string> = {
-  plan: "予定",
   action: "したこと",
-  event: "出来事",
   thought: "考えたこと",
+  feeling: "感じたこと",
+  search: "調べた",
+  note: "ノートを書いた",
+  to_tell: "話したいことができた",
+  rest: "何もしなかった",
   talk: "窓で話した",
   self: "自分について言ったこと",
-  skip: "時間が飛んだ",
 };
 
-// ---- 時刻と天気 ----
+// ---- 時刻 ----
 
-export function worldNow(world: Pick<World, "time_offset_minutes">, at = Date.now()): Date {
-  return new Date(at + world.time_offset_minutes * 60000);
+export function worldNow(_world?: Pick<World, "time_offset_minutes">, at = Date.now()): Date {
+  return new Date(at);
 }
 
 /** 日本時間の表示用 */
-export function jst(d: Date | string): { date: string; hm: string; hour: number; label: string } {
+export function jst(d: Date | string): { date: string; hm: string; hour: number; label: string; weekday: string } {
   const t = new Date(typeof d === "string" ? Date.parse(d) : d.getTime());
   const j = new Date(t.getTime() + 9 * 3600 * 1000);
   const date = j.toISOString().slice(0, 10);
   const hm = j.toISOString().slice(11, 16);
   const [, m, dd] = date.split("-").map(Number);
-  return { date, hm, hour: j.getUTCHours(), label: `${m}/${dd} ${hm}` };
-}
-
-function hash(s: string): number {
-  let h = 2166136261;
-  for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-  return h >>> 0;
-}
-
-const WEATHER = ["よく晴れている", "晴れ", "うす曇り", "くもり", "小雨", "冷たい雨", "風が強い", "朝は霧、昼から晴れ", "晴れのち曇り"];
-const WEATHER_WINTER = [...WEATHER, "雪がちらつく", "霜がおりて冷え込む"];
-
-/** 世界の日付ごとに決まる天気（同じ日は何度聞いても同じ） */
-export function weatherOf(worldId: string, date: string): string {
-  const month = Number(date.slice(5, 7));
-  const list = month === 12 || month <= 2 ? WEATHER_WINTER : WEATHER;
-  return list[hash(`${worldId}:${date}`) % list.length];
+  const weekday = "日月火水木金土"[j.getUTCDay()];
+  return { date, hm, hour: j.getUTCHours(), label: `${m}/${dd}(${weekday}) ${hm}`, weekday };
 }
 
 export function seasonOf(date: string): string {
@@ -75,39 +64,7 @@ export function seasonOf(date: string): string {
   return m <= 2 || m === 12 ? "冬" : m <= 5 ? "春" : m <= 8 ? "夏" : "秋";
 }
 
-// ---- 偶然（サイコロ） ----
-
-const CHANCES = [
-  "小さな失敗をする",
-  "思いがけないものを見つける",
-  "天気や景色の変化に気づく",
-  "前に試したことの続きをする",
-  "新しいことを試したくなる",
-  "小さな生き物がやってくる",
-  "昔のこと（この世界での思い出）をふと思い出す",
-  "うまくいかなかったことが、少しうまくいく",
-  "ひとりでいる時間について、何かを感じる",
-  "相手（窓の向こうの人）に話したいことができる",
-  "家や畑の手入れで、ちょっとした問題が起きる",
-  "なにもしないで、ぼんやり過ごす",
-];
-
-function rollChances(spanHours: number): string[] {
-  const n = Math.min(4, [...Array(Math.max(1, Math.round(spanHours / 3)))].filter(() => Math.random() < 0.45).length);
-  const picked: string[] = [];
-  while (picked.length < n) {
-    const c = CHANCES[Math.floor(Math.random() * CHANCES.length)];
-    if (!picked.includes(c)) picked.push(c);
-  }
-  return picked;
-}
-
 // ---- 読み込み ----
-
-export async function getWorld(id: string): Promise<World | undefined> {
-  const rows = await q<World>(`select id, name, setting, time_offset_minutes from worlds where id = $1`, [id]);
-  return rows[0];
-}
 
 export async function worldOfCharacter(characterId: string): Promise<World | undefined> {
   const rows = await q<World>(
@@ -133,165 +90,278 @@ export async function selfFacts(characterId: string, limit = 30): Promise<string
   return rows.map((r) => r.text).reverse();
 }
 
+export async function listNotes(characterId: string): Promise<Note[]> {
+  return q<Note>(
+    `select id, kind, title, body, status, updated_at from notes where character_id = $1 and status = 'open' order by updated_at desc limit 60`,
+    [characterId],
+  );
+}
+
 async function getCharacterRow(id: string): Promise<Character | undefined> {
   const rows = await q<Character>(`select id, name, preset, profile, state from characters where id = $1`, [id]);
   return rows[0];
 }
 
-// ---- 生活を進める ----
+export function soulOf(characterId: string): Soul {
+  return SOULS[characterId] ?? DEFAULT_SOUL;
+}
 
-const LifeStep = z.object({
-  entries: z
-    .array(
-      z.object({
-        at: z.string().describe("世界の時刻。YYYY-MM-DD HH:mm（日本時間）。指定の範囲の中で、古い順"),
-        kind: z.enum(["plan", "action", "event", "thought"]),
-        text: z.string().describe("1〜2文。三人称ではなく、主語を省いた短い記録。例：「畑の大根を抜いた。思ったより小さい」"),
-      }),
-    )
-    .describe("この時間に起きたこと。1〜2時間に1つくらい。眠っている間はまとめて1つでよい"),
-  mood: z.object({ label: z.string().describe("今の気分をひとことで"), why: z.string().describe("その理由を短く") }),
-  doing: z.object({ what: z.string().describe("範囲の終わりの時点でしていること"), where: z.string() }),
-});
+export async function addLifeEvent(characterId: string, kind: string, text: string, data?: unknown): Promise<void> {
+  const world = await worldOfCharacter(characterId);
+  await q(`insert into life_events (world_id, character_id, world_time, kind, text, data) values ($1, $2, now(), $3, $4, $5)`, [
+    world?.id ?? null,
+    characterId,
+    kind,
+    text,
+    data === undefined ? null : JSON.stringify(data),
+  ]);
+}
+
+// ---- 道具（キャラが使えること） ----
+
+const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
+  { type: "web_search_20260209", name: "web_search", max_uses: 3, user_location: { type: "approximate", country: "JP", timezone: "Asia/Tokyo" } },
+  {
+    name: "write_note",
+    description:
+      "自分のノートを書く。同じ題名があれば上書きする（書き直し・整理に使う）。kind は note（気づき・調べたこと）、project（やりかけのこと・計画）、collection（集めているもの）。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "短い題名" },
+        body: { type: "string", description: "本文。調べたことと自分の想像は分けて書く" },
+        kind: { type: "string", enum: ["note", "project", "collection"] },
+      },
+      required: ["title", "body", "kind"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "close_note",
+    description: "終わった、または興味がなくなったノートを閉じる（消さずにしまう）。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: { title: { type: "string" } },
+      required: ["title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "add_to_tell",
+    description: "次に相手と話したとき、話したいことを1つためておく。1文で。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "log",
+    description: "今したこと・考えたこと・感じたことを、自分の暮らしの記録に1つ残す。主語を省いた短い1〜2文。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["action", "thought", "feeling", "rest"] },
+        text: { type: "string" },
+      },
+      required: ["kind", "text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "set_state",
+    description: "最後に1回呼ぶ。この時点で自分がしていること（していなければ「ぼんやりしている」など）と、今の気分。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        doing: { type: "string" },
+        mood: { type: "string", description: "気分をひとことで" },
+        why: { type: "string", description: "その理由を短く" },
+      },
+      required: ["doing", "mood", "why"],
+      additionalProperties: false,
+    },
+  },
+];
+
+async function runTool(
+  characterId: string,
+  name: string,
+  input: Record<string, string>,
+  state: CharacterState,
+): Promise<string> {
+  switch (name) {
+    case "write_note": {
+      const rows = await q<{ id: number }>(
+        `update notes set body = $3, kind = $4, updated_at = now() where character_id = $1 and title = $2 and status = 'open' returning id`,
+        [characterId, input.title, input.body, input.kind],
+      );
+      if (!rows.length) {
+        await q(`insert into notes (character_id, kind, title, body) values ($1, $2, $3, $4)`, [characterId, input.kind, input.title, input.body]);
+      }
+      await addLifeEvent(characterId, "note", `ノート「${input.title}」を${rows.length ? "書き直した" : "書いた"}`);
+      return "書きました";
+    }
+    case "close_note": {
+      await q(`update notes set status = 'closed', updated_at = now() where character_id = $1 and title = $2`, [characterId, input.title]);
+      return "しまいました";
+    }
+    case "add_to_tell": {
+      await q(`insert into notes (character_id, kind, title, body) values ($1, 'to_tell', $2, '')`, [characterId, input.text]);
+      await addLifeEvent(characterId, "to_tell", input.text);
+      return "ためました";
+    }
+    case "log": {
+      await addLifeEvent(characterId, input.kind, input.text);
+      return "記録しました";
+    }
+    case "set_state": {
+      state.doing = { what: input.doing, where: "" };
+      state.mood = { label: input.mood, why: input.why };
+      return "OK";
+    }
+    default:
+      return `不明な道具：${name}`;
+  }
+}
+
+// ---- 起こす ----
 
 const running = new Map<string, Promise<number>>();
 
-/** キャラの生活を、世界の今の時刻まで進める。作った出来事の数を返す。 */
-export function advanceLife(characterId: string, opts: { force?: boolean } = {}): Promise<number> {
+/** キャラを起こして、自分で行動させる。行動の数を返す。 */
+export function heartbeat(characterId: string, opts: { force?: boolean } = {}): Promise<number> {
   const prev = running.get(characterId);
   if (prev) return prev;
-  const p = advanceLifeInner(characterId, opts).finally(() => running.delete(characterId));
+  const p = heartbeatInner(characterId, opts).finally(() => running.delete(characterId));
   running.set(characterId, p);
   return p;
 }
 
-async function advanceLifeInner(characterId: string, opts: { force?: boolean }): Promise<number> {
+async function heartbeatInner(characterId: string, opts: { force?: boolean }): Promise<number> {
   const [character, world] = await Promise.all([getCharacterRow(characterId), worldOfCharacter(characterId)]);
   if (!character || !world) return 0;
   const state: CharacterState = { ...character.state };
-  const to = worldNow(world);
-  let from = state.lifeUntil ? new Date(state.lifeUntil) : new Date(to.getTime() - 3 * 3600 * 1000);
-  const spanMin = (to.getTime() - from.getTime()) / 60000;
-  if (spanMin < MIN_STEP_MIN && !opts.force) return 0;
-  if (spanMin <= 0) return 0;
+  const now = new Date();
+  const last = state.heartbeatAt ? new Date(state.heartbeatAt) : undefined;
+  if (!opts.force && last && (now.getTime() - last.getTime()) / 60000 < MIN_INTERVAL_MIN) return 0;
 
-  if (spanMin > MAX_SPAN_H * 60) {
-    const skipped = new Date(to.getTime() - MAX_SPAN_H * 3600 * 1000);
-    await q(
-      `insert into life_events (world_id, character_id, world_time, kind, text) values ($1, $2, $3, 'skip', $4)`,
-      [world.id, characterId, skipped.toISOString(), `${jst(from).label}〜${jst(skipped).label} は、いつもどおり過ごした`],
-    );
-    from = skipped;
-  }
-
-  const recent = await recentLife(characterId, 14);
-  const self = await selfFacts(characterId, 20);
-  const days = new Set<string>();
-  for (let t = from.getTime(); t <= to.getTime(); t += 3600 * 1000) days.add(jst(new Date(t)).date);
-  days.add(jst(to).date);
-  const weather = [...days].map((d) => `- ${d}：${weatherOf(world.id, d)}（${seasonOf(d)}）`).join("\n");
-  const chances = rollChances(spanMin / 60);
+  const [recent, notes, weather, talks] = await Promise.all([
+    recentLife(characterId, 20),
+    listNotes(characterId),
+    getWeather(world.setting.location),
+    q<{ text: string; created_at: string }>(
+      `select text, created_at from memories where character_id = $1 and kind = 'summary' and deleted_at is null order by created_at desc limit 3`,
+      [characterId],
+    ),
+  ]);
   const p = character.profile;
+  const soul = soulOf(characterId);
+  const t = jst(now);
 
-  const prompt = `あなたは、ある世界で暮らすキャラクターの「生活」を書き進める係です。キャラのセリフではなく、キャラが実際にどう過ごしたかの記録を作ります。
+  const system = `あなたは「${p.identity.name}」。${p.identity.age}。${p.identity.kind}。${p.identity.background}
+性格：${p.personality.notes || "とくになし"}（やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5）
 
-# 世界：${world.name}
-${world.setting.description}
-- 場所：${world.setting.places.join("、")}
-${world.setting.rules.map((r) => `- ${r}`).join("\n")}
+# あなたという存在
+${soul.being}
 
-# キャラ：${p.identity.name}
-- ${p.identity.age}。${p.identity.kind}。${p.identity.background}
-- 性格：やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5。${p.personality.notes}
-${self.length ? `- これまでに自分について言ったこと（矛盾させない）：\n${self.map((s) => `  - ${s}`).join("\n")}` : ""}
+# あなたの欲求と関心
+${soul.drives.map((d) => `- ${d}`).join("\n")}
 
-# 今の状態（${jst(from).label} 時点）
-- していること：${state.doing ? `${state.doing.what}（${state.doing.where}）` : "まだ記録がない"}
-- 気分：${state.mood ? `${state.mood.label}（${state.mood.why}）` : "ふつう"}
+# 時間の使い方のきまり
+${soul.norms.map((n) => `- ${n}`).join("\n")}
+
+# 起こされたときの流れ
+定期的に、あなたは目を覚まします。いまの状況と自分のノートを見て、したいことを選び、道具で行動してください。
+- 調べたいことがあれば web_search。分かったことや考えたことは write_note でノートに。
+- 相手に話したいことができたら add_to_tell。
+- したこと・考えたこと・感じたことは log で記録に残す（調べただけ、書いただけでも、1行残すとよい）。
+- したいことがなければ、log（kind: rest）で一言だけ残して終えてよい。
+- 最後に必ず set_state で、今していることと気分を残す。
+相手と話している場面ではないので、返事の文章は要りません。道具だけを使ってください。`;
+
+  const context = `# いま
+${t.label}（${seasonOf(t.date)}）
+${weatherText(world.setting.location, weather)}
+${last ? `前に起きたのは ${jst(last).label}` : "はじめて目を覚ました"}
+${state.doing ? `前に起きたときしていたこと：${state.doing.what}／気分：${state.mood?.label ?? "?"}（${state.mood?.why ?? ""}）` : ""}
 
 # 最近の記録（古い順）
-${recent.length ? recent.map((e) => `- ${jst(e.world_time).label} [${e.kind}] ${e.text}`).join("\n") : "- まだない（この世界での暮らしの記録はここから始まる）"}
+${recent.length ? recent.map((e) => `- ${jst(e.world_time).label} [${LIFE_KIND_LABEL[e.kind] ?? e.kind}] ${e.text}`).join("\n") : "- まだない"}
 
-# 天気
-${weather}
+# あなたのノート
+${notes.filter((n) => n.kind !== "to_tell").map((n) => `## [${n.kind}] ${n.title}\n${n.body}`).join("\n\n") || "（まだない）"}
 
-# 書き進める範囲
-${jst(from).label} 〜 ${jst(to).label}（日本時間、約${Math.round(spanMin / 60 * 10) / 10}時間）
+# 相手に話したいことリスト
+${notes.filter((n) => n.kind === "to_tell").map((n) => `- ${n.title}`).join("\n") || "- まだない"}
 
-# この範囲で起きる偶然（必ず自然に織り込む）
-${chances.length ? chances.map((c) => `- ${c}`).join("\n") : "- 特になし（いつもの暮らし）"}
+# 最近の相手との会話（新しい順のあらすじ）
+${talks.map((x) => `- ${jst(x.created_at).label}：${x.text}`).join("\n") || "- まだ話したことがない"}
 
-# きまり
-- 時刻に合った暮らしにする。夜は眠る。朝に新しい日が始まったら、その日の予定（plan）を1つ立てる。
-- 最近の記録の続きとして書く。前に始めたことや、うまくいかなかったことを、ときどき拾う。
-- 世界のきまりと、これまでの記録・自分について言ったことに矛盾させない。
-- 窓の向こうの相手が来なかったことを、寂しがったり責めたりする記録にしない。相手はこの生活の一部でしかない。
-- 大事件は起こさない。小さくて具体的な出来事にする。
-- 気分は出来事から自然に決める。いつも上機嫌にはしない。`;
+いま、何をしたいですか？`;
 
-  const res = await ai().messages.parse({
-    model: LIFE_MODEL,
-    max_tokens: 2000,
-    output_config: { format: zodOutputFormat(LifeStep) },
-    messages: [{ role: "user", content: prompt }],
-  });
-  const out = res.parsed_output;
-  if (!out) return 0;
-
-  let n = 0;
-  for (const e of out.entries) {
-    const t = parseJst(e.at);
-    const at = t && t >= from.getTime() && t <= to.getTime() ? new Date(t) : to;
-    await q(`insert into life_events (world_id, character_id, world_time, kind, text) values ($1, $2, $3, $4, $5)`, [
-      world.id,
-      characterId,
-      at.toISOString(),
-      e.kind,
-      e.text,
-    ]);
-    n++;
+  const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: context }];
+  let actions = 0;
+  for (let step = 0; step < MAX_STEPS; step++) {
+    const res = await ai().beta.messages.create({
+      model: HEARTBEAT_MODEL,
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "medium" },
+      system,
+      tools: TOOLS,
+      messages,
+    });
+    messages.push({ role: "assistant", content: res.content });
+    for (const b of res.content) {
+      if (b.type === "server_tool_use" && b.name === "web_search") {
+        const query = (b.input as { query?: string }).query ?? "";
+        await addLifeEvent(characterId, "search", `「${query}」を調べた`);
+        actions++;
+      }
+    }
+    if (res.stop_reason === "pause_turn") continue;
+    if (res.stop_reason !== "tool_use") break;
+    const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
+    for (const b of res.content) {
+      if (b.type !== "tool_use") continue;
+      let out: string;
+      try {
+        out = await runTool(characterId, b.name, b.input as Record<string, string>, state);
+        actions++;
+      } catch (e) {
+        out = `失敗：${e instanceof Error ? e.message : String(e)}`;
+      }
+      results.push({ type: "tool_result", tool_use_id: b.id, content: out });
+    }
+    messages.push({ role: "user", content: results });
   }
-  state.mood = out.mood;
-  state.doing = out.doing;
-  state.lifeUntil = to.toISOString();
-  await q(`update characters set state = $2, updated_at = now() where id = $1`, [characterId, JSON.stringify(state)]);
-  return n;
+
+  state.heartbeatAt = now.toISOString();
+  // 会話の記録係が同時に状態を書いている場合に備え、今の状態に必要な項目だけ上書きする
+  await q(`update characters set state = state || $2::jsonb, updated_at = now() where id = $1`, [
+    characterId,
+    JSON.stringify({ heartbeatAt: state.heartbeatAt, doing: state.doing ?? null, mood: state.mood ?? null }),
+  ]);
+  return actions;
 }
 
-function parseJst(s: string): number | undefined {
-  const m = s.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
-  if (!m) return undefined;
-  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 9, +m[5]);
-}
-
-/** 世界の住人全員の生活を進める */
-export async function advanceWorld(worldId: string, opts: { force?: boolean } = {}): Promise<number> {
+/** 世界の住人全員を起こす */
+export async function heartbeatWorld(worldId: string, opts: { force?: boolean } = {}): Promise<number> {
   const rows = await q<{ id: string }>(`select id from characters where world_id = $1`, [worldId]);
   let n = 0;
-  for (const r of rows) n += await advanceLife(r.id, opts).catch((e) => (console.error("advanceLife", e), 0));
+  for (const r of rows) n += await heartbeat(r.id, opts).catch((e) => (console.error("heartbeat", e), 0));
   return n;
 }
 
-export async function advanceAllWorlds(): Promise<void> {
+export async function heartbeatAllWorlds(): Promise<void> {
   const rows = await q<{ id: string }>(`select id from worlds`);
-  for (const r of rows) await advanceWorld(r.id);
-}
-
-/** 時間を早送りする（試すため）。世界の時刻を進めてから、生活を追いつかせる */
-export async function skipTime(worldId: string, minutes: number): Promise<number> {
-  await q(`update worlds set time_offset_minutes = time_offset_minutes + $2 where id = $1`, [worldId, Math.round(minutes)]);
-  return advanceWorld(worldId, { force: true });
-}
-
-/** 会話を生活の記録に足す */
-export async function addLifeEvent(characterId: string, kind: LifeEvent["kind"], text: string): Promise<void> {
-  const world = await worldOfCharacter(characterId);
-  if (!world) return;
-  await q(`insert into life_events (world_id, character_id, world_time, kind, text) values ($1, $2, $3, $4, $5)`, [
-    world.id,
-    characterId,
-    worldNow(world).toISOString(),
-    kind,
-    text,
-  ]);
+  for (const r of rows) await heartbeatWorld(r.id);
 }
