@@ -1,3 +1,4 @@
+import { q } from "./db";
 import type { WorldSetting } from "./worlds";
 
 /** 現実の天気（Open-Meteo、キー不要）。プロセスごとに20分キャッシュする */
@@ -31,7 +32,7 @@ export async function getWeather(loc: WorldSetting["location"]): Promise<Weather
       `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}` +
       `&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset` +
       `&timezone=Asia%2FTokyo&forecast_days=1`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000), cache: "no-store" });
+    const res = await fetch(url, { signal: AbortSignal.timeout(4000), cache: "no-store" });
     if (!res.ok) {
       console.error("weather http", res.status);
       return hit?.w;
@@ -50,10 +51,22 @@ export async function getWeather(loc: WorldSetting["location"]): Promise<Weather
       sunset: j.daily?.sunset?.[0]?.slice(11, 16) ?? null,
     };
     cache.set(key, { at: Date.now(), w });
+    // 取れない環境（web サーバーなど）のために、データベースにも残す
+    await q(`insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = $2`, [
+      `weather:${key}`,
+      JSON.stringify({ at: Date.now(), w }),
+    ]).catch(() => {});
     return w;
   } catch (e) {
-    console.error("weather", e instanceof Error ? `${e.name}: ${e.message} ${String((e as { cause?: unknown }).cause ?? "")}` : e);
-    return hit?.w;
+    console.error("weather", e instanceof Error ? `${e.name}: ${e.message}` : e);
+    if (hit) return hit.w;
+    const rows = await q<{ value: { at: number; w: Weather } }>(`select value from settings where key = $1`, [`weather:${key}`]).catch(() => []);
+    const saved = rows[0]?.value;
+    if (saved && Date.now() - saved.at < 3 * 3600 * 1000) {
+      cache.set(key, saved);
+      return saved.w;
+    }
+    return undefined;
   }
 }
 
