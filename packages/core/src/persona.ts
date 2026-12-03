@@ -12,7 +12,7 @@ const STAGES = ["出会ったばかり", "知り合い", "なじんできた", "
 export function userCall(profile: Profile, userName: string, callName: string): string {
   if (profile.speech.callUser) return profile.speech.callUser;
   if (callName) return callName;
-  return userName ? `${userName}さん` : "あなた";
+  return userName && userName !== "あなた" ? `${userName}さん` : "あなた";
 }
 
 /**

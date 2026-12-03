@@ -493,6 +493,23 @@ function LifeTab({ characterId, onAfter }: { characterId: string; onAfter: () =>
           ))}
         </div>
         <p className="mt-2 text-xs text-note">早送りした時間は戻せません。早送り中は、この世界の時計が現実より先に進みます。</p>
+        <button
+          className="mt-3 text-xs text-sub underline"
+          disabled={!!busy}
+          onClick={async () => {
+            if (!confirm("会話の記録（覚えていること・日記・窓で話した記録）を消して、出会う前に戻します。暮らしの記録は残ります。")) return;
+            setBusy("reset");
+            try {
+              await api("/api/life/reset", { method: "POST", json: { characterId } });
+              await load();
+              onAfter();
+            } finally {
+              setBusy(undefined);
+            }
+          }}
+        >
+          会話の記録を消して、出会う前に戻す
+        </button>
       </div>
       {view.events.length === 0 && <p className="py-6 text-center text-sm text-note">まだ記録がありません。「今に追いつく」で暮らしが始まります。</p>}
       {[...days.entries()].map(([d, evs]) => (
