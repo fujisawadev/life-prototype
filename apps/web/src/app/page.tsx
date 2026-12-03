@@ -67,7 +67,7 @@ export default function Landing() {
 
       {/* ヒーロー */}
       <section className="relative">
-        <img src="/img/hero.jpg" alt="夕暮れの窓辺に、うさぎのぬいぐるみと Sotto" className="h-[78dvh] min-h-[520px] w-full object-cover" />
+        <img src="/img/hero.jpg" alt="夕暮れの窓辺に、うさぎのぬいぐるみと Sotto" className="h-[78dvh] min-h-[520px] max-h-[860px] w-full object-cover object-[35%_72%]" />
         <div className="absolute inset-0 bg-gradient-to-t from-ink/70 via-ink/10 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 mx-auto max-w-6xl px-5 pb-14 text-white">
           <p className="text-sm font-bold opacity-80">Sotto（仮）・試作</p>
