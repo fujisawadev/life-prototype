@@ -195,8 +195,8 @@ ${args.withUser ? "- 関係（信頼・親しみ・安心）は、この会話�
 // ---- 保存 ----
 
 export async function loadInner(characterId: string): Promise<Inner> {
-  const rows = await q<{ inner: Inner | null }>(`select state->'inner' as inner from characters where id = $1`, [characterId]);
-  return rows[0]?.inner ?? DEFAULT_INNER();
+  const rows = await q<{ snapshot: Inner | null }>(`select state->'inner' as snapshot from characters where id = $1`, [characterId]);
+  return rows[0]?.snapshot ?? DEFAULT_INNER();
 }
 
 export async function saveInner(characterId: string, inner: Inner, cause: string): Promise<void> {
@@ -204,5 +204,5 @@ export async function saveInner(characterId: string, inner: Inner, cause: string
     `update characters set state = state || jsonb_build_object('inner', $2::jsonb, 'stage', $3::int, 'mood', $4::jsonb), updated_at = now() where id = $1`,
     [characterId, JSON.stringify(inner), stageOf(inner), JSON.stringify({ label: inner.mind.label, why: inner.mind.why })],
   );
-  await q(`insert into inner_history (character_id, inner, cause) values ($1, $2, $3)`, [characterId, JSON.stringify(inner), cause]);
+  await q(`insert into inner_history (character_id, snapshot, cause) values ($1, $2, $3)`, [characterId, JSON.stringify(inner), cause]);
 }

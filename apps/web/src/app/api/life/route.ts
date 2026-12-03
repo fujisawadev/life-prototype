@@ -18,7 +18,7 @@ export async function GET(req: Request) {
     listNotes(characterId),
     getWeather(world.setting.location),
     q<{ at: string; cause: string; inner: Record<string, unknown> }>(
-      `select at, cause, inner from inner_history where character_id = $1 order by at desc limit 40`,
+      `select at, cause, snapshot as "inner" from inner_history where character_id = $1 order by at desc limit 40`,
       [characterId],
     ),
   ]);

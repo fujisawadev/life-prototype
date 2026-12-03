@@ -94,7 +94,7 @@ create table if not exists inner_history (
   id serial primary key,
   character_id text references characters(id),
   at timestamptz default now(),
-  inner jsonb not null,
+  snapshot jsonb not null,
   cause text not null
 );
 create table if not exists notes (
