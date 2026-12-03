@@ -40,6 +40,7 @@ export const LIFE_KIND_LABEL: Record<string, string> = {
   to_tell: "話したいことができた",
   rest: "何もしなかった",
   talk: "窓で話した",
+  talk_out: "話しかけた",
   self: "自分について言ったこと",
 };
 
@@ -161,6 +162,18 @@ const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
     },
   },
   {
+    name: "talk_to",
+    description:
+      "相手（ユーザー）に、自分から話しかける。会話の流れに届き、相手はいつでもそれを見て返事ができる（その場にいなくてもよい）。本当に伝えたいことがあるときだけ使う。1〜2文、話し言葉で。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "log",
     description: "今したこと・考えたこと・感じたことを、自分の暮らしの記録に1つ残す。主語を省いた短い1〜2文。",
     strict: true,
@@ -216,6 +229,30 @@ async function runTool(
       await addLifeEvent(characterId, "to_tell", input.text);
       return "ためました";
     }
+    case "talk_to": {
+      const h = jst(new Date()).hour;
+      if (h >= 23 || h < 7) return "夜は話しかけない";
+      const today = await q<{ n: number }>(
+        `select count(*)::int as n from life_events where character_id = $1 and kind = 'talk_out' and world_time > now() - interval '24 hours'`,
+        [characterId],
+      );
+      if ((today[0]?.n ?? 0) >= 4) return "この24時間で、もう4回話しかけている。今日はここまで";
+      const lastOut = await q<{ at: string; replied: boolean }>(
+        `select t.created_at as at,
+                exists (select 1 from turns u join sessions us on us.id = u.session_id
+                        where us.character_id = $1 and u.role = 'user' and u.created_at > t.created_at) as replied
+         from turns t join sessions s on s.id = t.session_id
+         where s.character_id = $1 and s.source = 'haru' order by t.id desc limit 1`,
+        [characterId],
+      );
+      const lo = lastOut[0];
+      if (lo && !lo.replied && Date.now() - Date.parse(lo.at) < 3 * 3600 * 1000) {
+        return "前に話しかけたことに、まだ返事がない。続けて話しかけない";
+      }
+      await postToThread(characterId, input.text);
+      await addLifeEvent(characterId, "talk_out", input.text);
+      return "届けました（相手が見たら返事が来るかもしれない。催促はしない）";
+    }
     case "log": {
       await addLifeEvent(characterId, input.kind, input.text);
       return "記録しました";
@@ -252,12 +289,17 @@ async function heartbeatInner(characterId: string, opts: { force?: boolean }): P
 
   // 体の層：前に状態が動いてから今までの時間を進める
   const before = tickBody(await loadInner(characterId), now);
-  const [recent, notes, weather, talks] = await Promise.all([
+  const [recent, notes, weather, talks, thread] = await Promise.all([
     recentLife(characterId, 20),
     listNotes(characterId),
     getWeather(world.setting.location),
     q<{ text: string; created_at: string }>(
       `select text, created_at from memories where character_id = $1 and kind = 'summary' and deleted_at is null order by created_at desc limit 3`,
+      [characterId],
+    ),
+    q<{ role: string; text: string; created_at: string; source: string }>(
+      `select t.role, t.text, t.created_at, s.source from turns t join sessions s on s.id = t.session_id
+       where s.character_id = $1 order by t.id desc limit 10`,
       [characterId],
     ),
   ]);
@@ -280,7 +322,7 @@ ${soul.norms.map((n) => `- ${n}`).join("\n")}
 # 起こされたときの流れ
 定期的に、あなたは目を覚まします。いまの状況と自分のノートを見て、したいことを選び、道具で行動してください。
 - 調べたいことがあれば web_search。分かったことや考えたことは write_note でノートに。
-- 相手に話したいことができたら add_to_tell。
+- 相手に話したいことができたら add_to_tell でためておく。今すぐ伝えたいことなら talk_to で話しかけてもよい（相手はその場にいなくても、あとで見られる）。話しかけるのは本当に伝えたいときだけ。返事がなくても催促しない。人恋しさを理由に気を引かない。
 - したこと・考えたこと・感じたことは log で記録に残す（調べただけ、書いただけでも、1行残すとよい）。
 - したいことがなければ、log（kind: rest）で一言だけ残して終えてよい。
 - 最後に必ず set_state で、今していることを残す。
@@ -305,6 +347,9 @@ ${notes.filter((n) => n.kind !== "to_tell").map((n) => `## [${n.kind}] ${n.title
 
 # 相手に話したいことリスト
 ${notes.filter((n) => n.kind === "to_tell").map((n) => `- ${n.title}`).join("\n") || "- まだない"}
+
+# 相手との会話の流れ（最近10件、古い順）
+${thread.length ? [...thread].reverse().map((m) => `- ${jst(m.created_at).label} ${m.role === "user" ? "相手" : "あなた"}${m.source === "haru" ? "（あなたから話しかけた）" : ""}：${m.text}`).join("\n") : "- まだない"}
 
 # 最近の相手との会話（新しい順のあらすじ）
 ${talks.map((x) => `- ${jst(x.created_at).label}：${x.text}`).join("\n") || "- まだ話したことがない"}
@@ -389,4 +434,13 @@ export async function heartbeatWorld(worldId: string, opts: { force?: boolean } 
 export async function heartbeatAllWorlds(): Promise<void> {
   const rows = await q<{ id: string }>(`select id from worlds`);
   for (const r of rows) await heartbeatWorld(r.id);
+}
+
+/** 会話の流れに、キャラからの話しかけを1つ置く（本体・web のどちらから見ても同じ流れ） */
+export async function postToThread(characterId: string, text: string): Promise<void> {
+  const rows = await q<{ id: number }>(
+    `insert into sessions (character_id, source, ended_at, summarized) values ($1, 'haru', now(), true) returning id`,
+    [characterId],
+  );
+  await q(`insert into turns (session_id, role, text) values ($1, 'assistant', $2)`, [rows[0].id, text]);
 }

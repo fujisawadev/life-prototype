@@ -23,6 +23,7 @@ type SpeechRecognitionLike = {
 export function useTalk(wsUrl: string, characterId: string | undefined) {
   const [status, setStatus] = useState<TalkStatus>("connecting");
   const [lines, setLines] = useState<Line[]>([]);
+  const [sessionId, setSessionId] = useState<number>();
   const [partial, setPartial] = useState("");
   const [caps, setCaps] = useState({ stt: false, tts: false });
   const [error, setError] = useState("");
@@ -89,6 +90,7 @@ export function useTalk(wsUrl: string, characterId: string | undefined) {
       const msg = JSON.parse(ev.data as string);
       switch (msg.type) {
         case "ready":
+          setSessionId(msg.sessionId);
           capsRef.current = { stt: msg.stt, tts: msg.tts };
           setCaps(capsRef.current);
           setError("");
@@ -255,5 +257,5 @@ export function useTalk(wsUrl: string, characterId: string | undefined) {
   }, []);
 
   stopTalkRef.current = stopTalk;
-  return { status, lines, partial, caps, error, startTalk, stopTalk, sendText, askOpening };
+  return { status, lines, partial, caps, error, startTalk, stopTalk, sendText, askOpening, sessionId };
 }

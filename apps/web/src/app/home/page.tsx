@@ -68,9 +68,21 @@ function TalkTab(props: { state: AppState; characterId: string; onAfter: () => v
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
   const holding = useRef(false);
+  // 会話は1本の流れ：本体・web・ハルからの話しかけを、この画面で続けて見る
+  const [thread, setThread] = useState<ThreadMsg[]>([]);
+  const loadThread = useCallback(
+    () => api<{ messages: ThreadMsg[] }>(`/api/thread?characterId=${props.characterId}`).then((r) => setThread(r.messages)),
+    [props.characterId],
+  );
+  useEffect(() => {
+    void loadThread();
+    const t = setInterval(() => void loadThread(), 20000);
+    return () => clearInterval(t);
+  }, [loadThread]);
+  const past = thread.filter((m) => m.session_id !== talk.sessionId);
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth" });
-  }, [talk.lines, talk.partial]);
+  }, [talk.lines, talk.partial, past.length]);
 
   const statusLabel: Record<string, string> = {
     connecting: "つないでいます…",
@@ -109,7 +121,19 @@ function TalkTab(props: { state: AppState; characterId: string; onAfter: () => v
   return (
     <div className="flex min-h-full flex-col">
       <div className="flex-1 space-y-3 px-5 py-4">
-        {talk.lines.length === 0 && (
+        {past.map((m) => (
+          <div key={m.id} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+            <div className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-[15px] leading-7 ${m.role === "user" ? "bg-ink/80 text-paper" : m.source === "haru" ? "bg-accent/10 text-ink ring-1 ring-accent/40" : "bg-white text-ink ring-1 ring-line"}`}>
+              {m.text}
+              <p className="mt-1 font-mont text-[10px] text-note">
+                {new Date(m.created_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                {m.source === "haru" ? "・ハルから話しかけた" : m.source === "device" ? "・本体" : ""}
+              </p>
+            </div>
+          </div>
+        ))}
+        {past.length > 0 && talk.lines.length === 0 && <p className="text-center text-[10px] text-note">― ここから今の会話 ―</p>}
+        {talk.lines.length === 0 && past.length === 0 && (
           <div className="py-8 text-center">
             <p className="text-sm text-sub">まだ話していません</p>
             <button className="chip mt-4" disabled={talk.status !== "idle"} onClick={talk.askOpening}>
@@ -407,6 +431,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
+type ThreadMsg = { id: number; session_id: number; role: string; text: string; created_at: string; source: string };
 type LifeEv = { id: number; world_time: string; kind: string; text: string };
 type NoteRow = { id: number; kind: string; title: string; body: string; updated_at: string };
 type InnerV = {
@@ -431,6 +456,7 @@ const KIND: Record<string, string> = {
   to_tell: "話したいこと",
   rest: "何もしない",
   talk: "話した",
+  talk_out: "話しかけた",
   self: "自分のこと",
 };
 const NOTE_KIND: Record<string, string> = { note: "ノート", project: "やりかけ", collection: "コレクション" };

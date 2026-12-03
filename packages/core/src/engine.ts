@@ -77,14 +77,26 @@ async function loadContext(characterId: string) {
 }
 
 type Ctx = Awaited<ReturnType<typeof loadContext>>;
-type Live = { ctx: Promise<Ctx>; history: Array<{ role: "user" | "assistant"; text: string }> };
+type Live = { ctx: Promise<Ctx>; history: Array<{ role: "user" | "assistant"; text: string }>; hist: Promise<void> };
 /** 会話中はキャラ・設定・記憶を手元に持つ（返事のたびにデータベースを往復しないため） */
 const live = new Map<number, Live>();
 
 function liveSession(sessionId: number, characterId: string): Live {
   let l = live.get(sessionId);
   if (!l) {
-    l = { ctx: loadContext(characterId), history: [] };
+    const history: Live["history"] = [];
+    // 会話は1本の流れ：本体・web・ハルからの話しかけを区別せず、直近の流れを引き継ぐ
+    const hist = q<{ role: "user" | "assistant"; text: string }>(
+      `select t.role, t.text from turns t join sessions s on s.id = t.session_id
+       where s.character_id = $1 and t.session_id <> $2 and t.created_at > now() - interval '12 hours'
+       order by t.id desc limit 20`,
+      [characterId, sessionId],
+    )
+      .then((rows) => {
+        history.unshift(...rows.reverse());
+      })
+      .catch((e) => console.error("history", e));
+    l = { ctx: loadContext(characterId), history, hist };
     l.ctx.catch(() => live.delete(sessionId));
     live.set(sessionId, l);
   }
@@ -133,6 +145,7 @@ async function* streamReply(
     soul: ctx.soul,
     notes: ctx.notes,
   });
+  await l.hist;
   const history = l.history.slice(-20);
 
   const messages: Anthropic.MessageParam[] = [];
