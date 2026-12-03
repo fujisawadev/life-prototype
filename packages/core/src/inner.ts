@@ -1,0 +1,208 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { z } from "zod";
+import { q } from "./db";
+import type { Profile } from "./types";
+import type { Soul } from "./worlds";
+
+/**
+ * キャラの内側の状態と、それを自動で動かす仕組み。
+ *
+ * 行動を選ぶ LLM（life.ts の heartbeat、会話）は、この状態を「読む」だけで、自分では書き換えられない。
+ * 状態を動かすのは次の2つ：
+ *  - 体に近い層（規則）：時間・昼夜・行動・会話で、元気・好奇心・人恋しさが増減する
+ *  - 心に近い層（受け止めの LLM）：起きた出来事をキャラとしてどう受け止めたかで、気分と関係が動く
+ * 関係の段階は、関係の変数から読み取る「結果」であって、外から決めない。
+ *
+ * 落ち込む・すねる・信頼が揺らぐことも、そのまま起きてよい。
+ * 線を引くのは「状態の使い方」（相手を引き止める・罪悪感を持たせる道具にしない）で、会話の規範の側で守る。
+ * 上限・下限と平常値への戻りは、安全装置ではなく体の仕組みとして入れている。
+ */
+
+export type Inner = {
+  /** 体に近い層（0〜100） */
+  body: {
+    /** 元気 */
+    energy: number;
+    /** 好奇心（知りたい気持ちの強さ。調べると満たされて下がる） */
+    curiosity: number;
+    /** 人恋しさ（ひとりの時間で上がり、誰かと関わると下がる） */
+    social: number;
+  };
+  /** 心に近い層 */
+  mind: {
+    /** 気分のよしあし（-100〜100） */
+    valence: number;
+    /** 気持ちの高ぶり（0〜100） */
+    arousal: number;
+    label: string;
+    why: string;
+  };
+  /** 相手（ユーザー）との関係（0〜100）。会話の受け止めでだけ動く */
+  relation: { trust: number; closeness: number; comfort: number };
+  updatedAt: string;
+};
+
+export const DEFAULT_INNER = (): Inner => ({
+  body: { energy: 70, curiosity: 60, social: 40 },
+  mind: { valence: 15, arousal: 40, label: "ふつう", why: "とくに何もない" },
+  relation: { trust: 25, closeness: 15, comfort: 25 },
+  updatedAt: new Date().toISOString(),
+});
+
+/** 平常値（心はここへゆっくり戻る） */
+const BASE = { valence: 10, arousal: 40 };
+
+const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, Math.round(v)));
+const jstHour = (t: number) => new Date(t + 9 * 3600 * 1000).getUTCHours();
+const asleepAt = (t: number) => {
+  const h = jstHour(t);
+  return h >= 23 || h < 7;
+};
+
+export type Acts = { searches?: number; notes?: number; actions?: number; talkTurns?: number };
+
+/**
+ * 体に近い層：時間と行動で状態を動かす（規則）。
+ * from〜to の経過を10分刻みで進め、最後に行動の効果を足す。
+ */
+export function tickBody(inner: Inner, to: Date, acts: Acts = {}): Inner {
+  const next: Inner = structuredClone(inner);
+  const from = Date.parse(inner.updatedAt);
+  const end = to.getTime();
+  const step = 10 * 60 * 1000;
+  for (let t = from; t + step <= end; t += step) {
+    const h = step / 3600000;
+    if (asleepAt(t)) {
+      next.body.energy += 12 * h;
+      next.body.social += 0.5 * h;
+      next.mind.arousal += (15 - next.mind.arousal) * 0.25 * h;
+    } else {
+      next.body.energy -= 2.5 * h;
+      next.body.social += 2.5 * h;
+      next.mind.arousal += (BASE.arousal - next.mind.arousal) * 0.15 * h;
+    }
+    next.body.curiosity += 3.5 * h;
+    next.mind.valence += (BASE.valence - next.mind.valence) * 0.06 * h;
+  }
+  next.body.curiosity -= 14 * (acts.searches ?? 0) + 4 * (acts.notes ?? 0);
+  next.body.energy -= 3 * (acts.actions ?? 0) + 1.5 * (acts.talkTurns ?? 0);
+  if (acts.talkTurns) next.body.social -= Math.min(45, 8 * acts.talkTurns);
+
+  next.body.energy = clamp(next.body.energy);
+  next.body.curiosity = clamp(next.body.curiosity);
+  next.body.social = clamp(next.body.social);
+  next.mind.valence = clamp(next.mind.valence, -100, 100);
+  next.mind.arousal = clamp(next.mind.arousal);
+  next.updatedAt = to.toISOString();
+  return next;
+}
+
+const lv = (v: number) => (v >= 80 ? "とても高い" : v >= 60 ? "高め" : v >= 40 ? "ふつう" : v >= 20 ? "低め" : "とても低い");
+const vl = (v: number) => (v >= 50 ? "とてもいい" : v >= 15 ? "いい" : v > -15 ? "ふつう" : v > -50 ? "よくない" : "かなり沈んでいる");
+
+/** 行動の LLM・会話の LLM に渡す説明 */
+export function describeInner(inner: Inner): string {
+  return `元気：${lv(inner.body.energy)}（${inner.body.energy}）／知りたい気持ち：${lv(inner.body.curiosity)}（${inner.body.curiosity}）／人恋しさ：${lv(inner.body.social)}（${inner.body.social}）
+気分：${inner.mind.label}（${inner.mind.why}）。気分のよさ ${vl(inner.mind.valence)}、高ぶり ${lv(inner.mind.arousal)}`;
+}
+
+export const STAGE_LABELS = ["出会ったばかり", "知り合い", "なじんできた", "仲良し", "かけがえのない相棒"];
+
+/** 関係の段階は、関係の変数から読み取る */
+export function stageOf(inner: Inner): number {
+  const r = inner.relation;
+  const s = (r.trust + r.closeness + r.comfort) / 3;
+  return s >= 80 ? 4 : s >= 60 ? 3 : s >= 40 ? 2 : s >= 20 ? 1 : 0;
+}
+
+export function describeRelation(inner: Inner): string {
+  const r = inner.relation;
+  return `相手への信頼 ${lv(r.trust)}（${r.trust}）、親しみ ${lv(r.closeness)}（${r.closeness}）、そばにいる安心 ${lv(r.comfort)}（${r.comfort}）。関係の段階：${STAGE_LABELS[stageOf(inner)]}`;
+}
+
+// ---- 心に近い層：受け止め ----
+
+let client: Anthropic | undefined;
+const ai = () => (client ??= new Anthropic());
+const APPRAISAL_MODEL = "claude-haiku-5-5";
+
+const Appraisal = z.object({
+  valenceDelta: z.number().describe("気分のよしあしの変化。-30〜30。小さな出来事なら小さく"),
+  arousalDelta: z.number().describe("気持ちの高ぶりの変化。-30〜30"),
+  label: z.string().describe("受け止めたあとの気分をひとことで（例：うれしい、むっとしている、しょんぼり、夢中、ほっとした）"),
+  why: z.string().describe("そう感じた理由を、キャラの気持ちとして短く"),
+  trustDelta: z.number().describe("相手への信頼の変化。-10〜10。相手との会話がなければ0"),
+  closenessDelta: z.number().describe("相手への親しみの変化。-10〜10。会話がなければ0"),
+  comfortDelta: z.number().describe("相手のそばにいる安心の変化。-10〜10。会話がなければ0"),
+});
+
+/**
+ * 起きたことを、キャラとしてどう受け止めたかを判定し、心の層と関係を動かす。
+ * 行動を選ぶ LLM とは別の呼び出し（人でいえば、意識の外で気持ちが動く部分）。
+ */
+export async function appraise(args: {
+  name: string;
+  profile: Profile;
+  soul: Soul;
+  inner: Inner;
+  happened: string;
+  withUser: boolean;
+}): Promise<{ inner: Inner; label: string; why: string } | undefined> {
+  const { profile: p, inner } = args;
+  const prompt = `あなたは「${args.name}」の心の中で、出来事への気持ちの動きを決める係です。セリフは書きません。
+
+# ${args.name}
+- ${p.identity.age}。${p.identity.kind}。${p.identity.background}
+- 性格：${p.personality.notes}（やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5）
+- 存在：${args.soul.being}
+- 欲求：${args.soul.drives.join("／")}
+
+# 出来事の前の状態
+${describeInner(inner)}
+${describeRelation(inner)}
+
+# 起きたこと
+${args.happened}
+
+# 決め方
+- 人や生き物がそうであるように、正直に受け止める。うれしいことも、つまらない、むっとする、さびしい、しょんぼりすることも、そのまま起きてよい。
+- 今の状態（元気がない、人恋しい、など）は受け止め方に影響する。同じ出来事でも、疲れていれば響き方が違う。
+- 1回の出来事で大きく動かしすぎない。性格に合った動き方にする。
+${args.withUser ? "- 関係（信頼・親しみ・安心）は、この会話で相手がどう接してくれたかで動かす。会話に来たかどうかではなく、中身で決める。" : "- 相手との会話はなかったので、関係の変化はすべて0にする。"}`;
+  const res = await ai().messages.parse({
+    model: APPRAISAL_MODEL,
+    max_tokens: 1000,
+    output_config: { format: zodOutputFormat(Appraisal) },
+    messages: [{ role: "user", content: prompt }],
+  });
+  const a = res.parsed_output;
+  if (!a) return undefined;
+  const lim = (v: number, m: number) => Math.max(-m, Math.min(m, v || 0));
+  const next: Inner = structuredClone(inner);
+  next.mind.valence = clamp(next.mind.valence + lim(a.valenceDelta, 30), -100, 100);
+  next.mind.arousal = clamp(next.mind.arousal + lim(a.arousalDelta, 30));
+  next.mind.label = a.label;
+  next.mind.why = a.why;
+  if (args.withUser) {
+    next.relation.trust = clamp(next.relation.trust + lim(a.trustDelta, 10));
+    next.relation.closeness = clamp(next.relation.closeness + lim(a.closenessDelta, 10));
+    next.relation.comfort = clamp(next.relation.comfort + lim(a.comfortDelta, 10));
+  }
+  return { inner: next, label: a.label, why: a.why };
+}
+
+// ---- 保存 ----
+
+export async function loadInner(characterId: string): Promise<Inner> {
+  const rows = await q<{ inner: Inner | null }>(`select state->'inner' as inner from characters where id = $1`, [characterId]);
+  return rows[0]?.inner ?? DEFAULT_INNER();
+}
+
+export async function saveInner(characterId: string, inner: Inner, cause: string): Promise<void> {
+  await q(
+    `update characters set state = state || jsonb_build_object('inner', $2::jsonb, 'stage', $3::int, 'mood', $4::jsonb), updated_at = now() where id = $1`,
+    [characterId, JSON.stringify(inner), stageOf(inner), JSON.stringify({ label: inner.mind.label, why: inner.mind.why })],
+  );
+  await q(`insert into inner_history (character_id, inner, cause) values ($1, $2, $3)`, [characterId, JSON.stringify(inner), cause]);
+}

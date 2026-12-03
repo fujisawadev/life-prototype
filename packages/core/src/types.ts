@@ -67,6 +67,8 @@ export type CharacterState = {
   lifeUntil?: string;
   /** 自律：最後に起きた時刻（ISO） */
   heartbeatAt?: string;
+  /** 内側の状態（体・心・関係）。inner.ts が動かす */
+  inner?: import("./inner").Inner;
 };
 
 export type Character = {

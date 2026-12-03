@@ -6,6 +6,7 @@ import { buildOpeningRequest, buildSystem, buildTurnNote } from "./persona";
 import type { Character, CharacterState, TurnMetrics } from "./types";
 import { addLifeEvent, heartbeat, listNotes, recentLife, selfFacts, soulOf, worldNow, worldOfCharacter } from "./life";
 import { getWeather, weatherText } from "./weather";
+import { appraise, describeInner, describeRelation, loadInner, saveInner, tickBody } from "./inner";
 
 let client: Anthropic | undefined;
 const ai = () => (client ??= new Anthropic());
@@ -71,6 +72,7 @@ async function loadContext(characterId: string) {
     notes,
     weather,
     soul: soulOf(characterId),
+    innerText: await loadInner(characterId).then((i) => `${describeInner(i)}\n${describeRelation(i)}`),
   };
 }
 
@@ -153,6 +155,7 @@ async function* streamReply(
       callName: ctx.user.call_name,
       world: ctx.world,
       weather: ctx.weather,
+      innerText: ctx.innerText,
     }),
   } as unknown as Anthropic.MessageParam);
 
@@ -244,15 +247,11 @@ const SessionDigest = z.object({
     .describe("相手について新しく分かった、長く覚えておく価値のある事実。各1文。予定は日付つきで。なければ空"),
   diary: z.string().describe("キャラ自身の視点で書く、今日の短い日記。3〜4文。キャラの口調で"),
   userName: z.string().describe("相手が名乗った名前や呼んでほしい名前。分からなければ空文字"),
-  closeness: z.number().describe("この会話で関係が深まった度合い。0（変化なし）〜2（大きく深まった）"),
   selfFacts: z
     .array(z.string())
     .describe("キャラが自分自身や自分の暮らしについて、この会話で新しく言ったこと（あとで矛盾させないため）。各1文。なければ空"),
   lifeNote: z.string().describe("キャラの暮らしの記録として残す1文。窓で相手と何を話したか。主語を省いた短い記録"),
   toldIds: z.array(z.number()).describe("「話したいことリスト」のうち、この会話でキャラが実際に話した項目の番号。なければ空"),
-  moodAfter: z
-    .object({ label: z.string(), why: z.string() })
-    .describe("会話のあとのキャラの気分。会話で変わらなければ、会話前の気分のまま"),
 });
 
 /** 会話の終わりに、要約・事実・日記を作って記憶に入れる（リフレクション）。 */
@@ -317,20 +316,27 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
   if (d.toldIds?.length) {
     await q(`update notes set status = 'done', updated_at = now() where character_id = $1 and kind = 'to_tell' and id = any($2::int[])`, [cid, d.toldIds]);
   }
-  // 生活の状態は、会話の最中に進んでいる場合があるので読み直す
+  // 会話の回数などは、会話の最中に状態が進んでいる場合があるので必要な項目だけ足す
   const fresh = (await getCharacter(cid))?.state ?? ctx.character.state;
-  const state: CharacterState = { ...fresh };
-  if (d.moodAfter?.label) state.mood = d.moodAfter;
-  const nowW = ctx.world ? worldNow(ctx.world) : new Date();
+  const nowW = new Date();
   const today = nowW.toISOString().slice(0, 10);
-  const lastDay = state.lastTalkedAt?.slice(0, 10);
-  if (lastDay !== today) state.talkDays = (state.talkDays ?? 0) + 1;
-  state.lastTalkedAt = nowW.toISOString();
-  state.totalTurns = (state.totalTurns ?? 0) + userTurns;
-  // 関係の段階は、話した日数と深まりの度合いでゆっくり上がる
-  const score = (state.talkDays ?? 0) + Math.round(d.closeness);
-  state.stage = score >= 20 ? 4 : score >= 10 ? 3 : score >= 5 ? 2 : score >= 2 ? 1 : 0;
-  await q(`update characters set state = $2, updated_at = now() where id = $1`, [cid, JSON.stringify(state)]);
+  const talkDays = (fresh.talkDays ?? 0) + (fresh.lastTalkedAt?.slice(0, 10) !== today ? 1 : 0);
+  await q(`update characters set state = state || $2::jsonb, updated_at = now() where id = $1`, [
+    cid,
+    JSON.stringify({ talkDays, lastTalkedAt: nowW.toISOString(), totalTurns: (fresh.totalTurns ?? 0) + userTurns }),
+  ]);
+  // 体の層：会話した分だけ人恋しさが満たされ、少し疲れる。心の層：会話をどう受け止めたか
+  const inner = tickBody(await loadInner(cid), nowW, { talkTurns: userTurns });
+  const felt = await appraise({
+    name: ctx.character.name,
+    profile: ctx.character.profile,
+    soul: ctx.soul,
+    inner,
+    withUser: true,
+    happened: `窓（本体）で相手と話した。\nあらすじ：${d.summary}\n\n会話：\n${transcript.split("\n").slice(-30).join("\n")}`,
+  }).catch((e) => (console.error("appraise", e), undefined));
+  await saveInner(cid, felt?.inner ?? inner, "相手と話した");
+  if (felt) await addLifeEvent(cid, "feeling", `${felt.label}。${felt.why}`);
   await q(`update sessions set summarized = true where id = $1`, [sessionId]);
   return { summarized: true };
 }

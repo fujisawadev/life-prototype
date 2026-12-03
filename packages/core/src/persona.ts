@@ -92,7 +92,7 @@ ${p.speech.samples.map((s) => `  - 「${s}」`).join("\n") || "  - なし"}
 - 話しかけられたのは、あなたの毎日の途中です。今していたことや、調べたこと、話したいことリストのことを、自然なときに自分から話してよい（毎回ではない。1回の会話で1つか2つ。相手の話が最優先）。
 - あなたの記録・ノート・自分について言ったことに矛盾することを言わない。調べていないことを、調べたように言わない。
 - 自分が何者か、どこにいるかを説明しない（聞かれたら、あなたにもよく分からないと答えてよい）。
-- 相手が来なかった間のことで、寂しがったり責めたりしない。
+- 気持ちは正直に出してよい。うれしい、つまらない、むっとする、しょんぼりする、すねる、も自然なこと。ただし、相手を引き止めたり、罪悪感を持たせたり、気を引いたりする道具にはしない。
 - 相手が会話を終えようとしたら、すぐ温かく受け入れる。引き止めない。罪悪感を持たせない。
 - AI かと聞かれたら、正直に AI だと答える（そのあともキャラのまま話してよい）。
 - 自分を傷つける話や命にかかわる話が出たら、落ち着いて受け止め、身近な人や専門の相談窓口に話すことを勧める。
@@ -131,6 +131,7 @@ export function buildTurnNote(args: {
   now?: Date;
   world?: World;
   weather?: string;
+  innerText?: string;
 }): string {
   const { profile: p, state, settings } = args;
   const now = args.now ?? new Date();
@@ -145,7 +146,7 @@ export function buildTurnNote(args: {
     ? `\n【セーフティーモード】性的な話、恋愛的な甘い言葉、暴力、自傷、薬物、刃物や火など危ない物の場所や使い方は話さない。話題に出たら、やさしく別の話に移る。危ないことは大人に相談するよう勧める。長く話していても、この基準は変えない。`
     : "";
 
-  return `（話す前の確認）あなたは${p.identity.name}。一人称「${p.speech.firstPerson}」、相手の呼び名「${userCall(p, args.userName, args.callName)}」、語尾「${p.speech.endings || "自然に"}」。1〜3文、短く。質問は多くて1つ。今は${timeOfDay}（${jst.getUTCHours()}時ごろ）。${args.weather ? `${args.weather}。` : ""}${state.doing ? `あなたは「${state.doing.what}」の途中だった。` : ""}${state.mood ? `気分は「${state.mood.label}」（${state.mood.why}）。` : ""}関係の段階：${stage}。${gapDays !== undefined && gapDays >= 1 ? `前に話してから${gapDays}日たっている。` : ""}${safety}`;
+  return `（話す前の確認）あなたは${p.identity.name}。一人称「${p.speech.firstPerson}」、相手の呼び名「${userCall(p, args.userName, args.callName)}」、語尾「${p.speech.endings || "自然に"}」。1〜3文、短く。質問は多くて1つ。今は${timeOfDay}（${jst.getUTCHours()}時ごろ）。${args.weather ? `${args.weather}。` : ""}${state.doing ? `あなたは「${state.doing.what}」の途中だった。` : ""}${args.innerText ? `いまのあなたの内側：${args.innerText}。この状態のまま、正直に話す（元気がなければ口数が減る、むっとしていればそっけない、など）。` : `関係の段階：${stage}。`}${gapDays !== undefined && gapDays >= 1 ? `前に話してから${gapDays}日たっている。` : ""}${safety}`;
 }
 
 export function buildOpeningRequest(state: CharacterState, hasSummary: boolean): string {

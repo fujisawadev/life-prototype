@@ -409,11 +409,17 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 type LifeEv = { id: number; world_time: string; kind: string; text: string };
 type NoteRow = { id: number; kind: string; title: string; body: string; updated_at: string };
+type InnerV = {
+  body: { energy: number; curiosity: number; social: number };
+  mind: { valence: number; arousal: number; label: string; why: string };
+  relation: { trust: number; closeness: number; comfort: number };
+};
 type LifeView = {
   world: { name: string; location: string; nowLabel: string; season: string; weather: string } | null;
   soul?: { being: string; drives: string[]; norms: string[] };
-  state: { mood?: { label: string; why: string } | null; doing?: { what: string } | null; heartbeatAt?: string };
+  state: { mood?: { label: string; why: string } | null; doing?: { what: string } | null; heartbeatAt?: string; inner?: InnerV };
   notes: NoteRow[];
+  history: Array<{ at: string; cause: string; inner: InnerV }>;
   events: LifeEv[];
 };
 const KIND: Record<string, string> = {
@@ -496,6 +502,8 @@ function LifeTab({ characterId, onAfter }: { characterId: string; onAfter: () =>
         )}
       </div>
 
+      {view.state.inner && <InnerPanel inner={view.state.inner} history={view.history} />}
+
       <div>
         <p className="mb-2 text-sm font-bold text-ink">話したいことリスト</p>
         {tell.length === 0 && <p className="text-xs text-note">いまはありません</p>}
@@ -553,6 +561,68 @@ function LifeTab({ characterId, onAfter }: { characterId: string; onAfter: () =>
       >
         会話の記録を消して、出会う前に戻す
       </button>
+    </div>
+  );
+}
+
+function Bar({ label, value, min = 0, max = 100, hint }: { label: string; value: number; min?: number; max?: number; hint?: string }) {
+  const pct = ((value - min) / (max - min)) * 100;
+  const zero = min < 0 ? ((0 - min) / (max - min)) * 100 : 0;
+  return (
+    <div className="flex items-center gap-3 text-xs">
+      <span className="w-20 shrink-0 text-sub">{label}</span>
+      <div className="relative h-2 flex-1 rounded-full bg-line">
+        {min < 0 && <span className="absolute top-[-2px] h-3 w-px bg-note" style={{ left: `${zero}%` }} />}
+        <span className="absolute top-0 h-2 rounded-full bg-ink" style={{ left: `${Math.min(zero, pct)}%`, width: `${Math.abs(pct - zero)}%` }} />
+      </div>
+      <span className="w-8 shrink-0 text-right font-mont text-note">{value}</span>
+      {hint && <span className="sr-only">{hint}</span>}
+    </div>
+  );
+}
+
+function InnerPanel({ inner, history }: { inner: InnerV; history: Array<{ at: string; cause: string; inner: InnerV }> }) {
+  const [open, setOpen] = useState(false);
+  const d = (a: number, b: number) => (a === b ? "" : `${b > a ? "+" : ""}${b - a}`);
+  return (
+    <div className="card space-y-3">
+      <div>
+        <p className="text-sm font-bold text-ink">内側の状態</p>
+        <p className="text-xs text-note">本人は書き換えられない。体は時間と行動で、心と関係は出来事の受け止めで動く</p>
+      </div>
+      <p className="text-[11px] font-bold text-sub">体に近い層</p>
+      <Bar label="元気" value={inner.body.energy} />
+      <Bar label="知りたい気持ち" value={inner.body.curiosity} />
+      <Bar label="人恋しさ" value={inner.body.social} />
+      <p className="text-[11px] font-bold text-sub">心に近い層</p>
+      <Bar label="気分のよさ" value={inner.mind.valence} min={-100} max={100} />
+      <Bar label="高ぶり" value={inner.mind.arousal} />
+      <p className="text-xs text-ink">「{inner.mind.label}」<span className="text-sub">{inner.mind.why}</span></p>
+      <p className="text-[11px] font-bold text-sub">あなたとの関係</p>
+      <Bar label="信頼" value={inner.relation.trust} />
+      <Bar label="親しみ" value={inner.relation.closeness} />
+      <Bar label="安心" value={inner.relation.comfort} />
+      <button className="text-xs text-sub underline" onClick={() => setOpen(!open)}>{open ? "動きの記録を閉じる" : "どう動いてきたかを見る"}</button>
+      {open && (
+        <div className="space-y-1 border-t border-line pt-2">
+          {history.map((h, i) => {
+            const prev = history[i + 1]?.inner;
+            return (
+              <div key={h.at} className="text-[11px] leading-5 text-sub">
+                <span className="mr-2 font-mont text-note">{new Date(h.at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+                <span className="text-ink">{h.cause}</span>：「{h.inner.mind.label}」
+                {prev && (
+                  <span className="ml-1 font-mont">
+                    元気{d(prev.body.energy, h.inner.body.energy) || "±0"} 気分{d(prev.mind.valence, h.inner.mind.valence) || "±0"} 人恋しさ{d(prev.body.social, h.inner.body.social) || "±0"}
+                    {(prev.relation.trust !== h.inner.relation.trust || prev.relation.closeness !== h.inner.relation.closeness) &&
+                      ` 信頼${d(prev.relation.trust, h.inner.relation.trust) || "±0"} 親しみ${d(prev.relation.closeness, h.inner.relation.closeness) || "±0"}`}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

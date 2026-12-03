@@ -9,7 +9,7 @@ export async function GET(req: Request) {
   const world = await worldOfCharacter(characterId);
   if (!world) return Response.json({ world: null, events: [], notes: [] });
   const now = new Date();
-  const [events, chars, notes, weather] = await Promise.all([
+  const [events, chars, notes, weather, history] = await Promise.all([
     q<LifeEvent>(
       `select id, character_id, world_time, kind, text from life_events where character_id = $1 order by world_time desc, id desc limit 200`,
       [characterId],
@@ -17,6 +17,10 @@ export async function GET(req: Request) {
     q<{ state: Record<string, unknown> }>(`select state from characters where id = $1`, [characterId]),
     listNotes(characterId),
     getWeather(world.setting.location),
+    q<{ at: string; cause: string; inner: Record<string, unknown> }>(
+      `select at, cause, inner from inner_history where character_id = $1 order by at desc limit 40`,
+      [characterId],
+    ),
   ]);
   return Response.json({
     world: {
@@ -30,5 +34,6 @@ export async function GET(req: Request) {
     state: chars[0]?.state ?? {},
     notes,
     events,
+    history,
   });
 }

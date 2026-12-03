@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { q } from "./db";
 import type { Character, CharacterState } from "./types";
 import { getWeather, weatherText } from "./weather";
+import { appraise, describeInner, describeRelation, loadInner, saveInner, tickBody } from "./inner";
 import { DEFAULT_SOUL, SOULS, type Soul, type World } from "./worlds";
 
 /**
@@ -175,16 +176,14 @@ const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
   },
   {
     name: "set_state",
-    description: "最後に1回呼ぶ。この時点で自分がしていること（していなければ「ぼんやりしている」など）と、今の気分。",
+    description: "最後に1回呼ぶ。この時点で自分がしていること（していなければ「ぼんやりしている」「眠っている」など）。",
     strict: true,
     input_schema: {
       type: "object",
       properties: {
         doing: { type: "string" },
-        mood: { type: "string", description: "気分をひとことで" },
-        why: { type: "string", description: "その理由を短く" },
       },
-      required: ["doing", "mood", "why"],
+      required: ["doing"],
       additionalProperties: false,
     },
   },
@@ -223,7 +222,6 @@ async function runTool(
     }
     case "set_state": {
       state.doing = { what: input.doing, where: "" };
-      state.mood = { label: input.mood, why: input.why };
       return "OK";
     }
     default:
@@ -252,6 +250,8 @@ async function heartbeatInner(characterId: string, opts: { force?: boolean }): P
   const last = state.heartbeatAt ? new Date(state.heartbeatAt) : undefined;
   if (!opts.force && last && (now.getTime() - last.getTime()) / 60000 < MIN_INTERVAL_MIN) return 0;
 
+  // 体の層：前に状態が動いてから今までの時間を進める
+  const before = tickBody(await loadInner(characterId), now);
   const [recent, notes, weather, talks] = await Promise.all([
     recentLife(characterId, 20),
     listNotes(characterId),
@@ -283,14 +283,19 @@ ${soul.norms.map((n) => `- ${n}`).join("\n")}
 - 相手に話したいことができたら add_to_tell。
 - したこと・考えたこと・感じたことは log で記録に残す（調べただけ、書いただけでも、1行残すとよい）。
 - したいことがなければ、log（kind: rest）で一言だけ残して終えてよい。
-- 最後に必ず set_state で、今していることと気分を残す。
+- 最後に必ず set_state で、今していることを残す。
+- 「あなたの内側」は、あなたが自分で決めたものではなく、今そうなっている状態です。それに素直に従って過ごし方を選んでください（元気がなければ休む、知りたい気持ちが強ければ調べる、人恋しければそれを感じる、など）。
 相手と話している場面ではないので、返事の文章は要りません。道具だけを使ってください。`;
 
   const context = `# いま
 ${t.label}（${seasonOf(t.date)}）
 ${weatherText(world.setting.location, weather)}
 ${last ? `前に起きたのは ${jst(last).label}` : "はじめて目を覚ました"}
-${state.doing ? `前に起きたときしていたこと：${state.doing.what}／気分：${state.mood?.label ?? "?"}（${state.mood?.why ?? ""}）` : ""}
+${state.doing ? `前に起きたときしていたこと：${state.doing.what}` : ""}
+
+# あなたの内側（いまの状態）
+${describeInner(before)}
+${describeRelation(before)}
 
 # 最近の記録（古い順）
 ${recent.length ? recent.map((e) => `- ${jst(e.world_time).label} [${LIFE_KIND_LABEL[e.kind] ?? e.kind}] ${e.text}`).join("\n") : "- まだない"}
@@ -345,11 +350,31 @@ ${talks.map((x) => `- ${jst(x.created_at).label}：${x.text}`).join("\n") || "- 
   }
 
   state.heartbeatAt = now.toISOString();
-  // 会話の記録係が同時に状態を書いている場合に備え、今の状態に必要な項目だけ上書きする
   await q(`update characters set state = state || $2::jsonb, updated_at = now() where id = $1`, [
     characterId,
-    JSON.stringify({ heartbeatAt: state.heartbeatAt, doing: state.doing ?? null, mood: state.mood ?? null }),
+    JSON.stringify({ heartbeatAt: state.heartbeatAt, doing: state.doing ?? null }),
   ]);
+
+  // 体の層：今回の行動の分だけ動かす。心の層：今回起きたことをどう受け止めたか
+  const done = await q<{ kind: string; text: string }>(
+    `select kind, text from life_events where character_id = $1 and world_time >= $2 order by world_time, id`,
+    [characterId, now.toISOString()],
+  );
+  const after = tickBody(before, new Date(), {
+    searches: done.filter((e) => e.kind === "search").length,
+    notes: done.filter((e) => e.kind === "note").length,
+    actions: done.length,
+  });
+  const felt = await appraise({
+    name: character.name,
+    profile: p,
+    soul,
+    inner: after,
+    withUser: false,
+    happened: `${t.label}、目を覚まして過ごした。${weatherText(world.setting.location, weather)}\n${done.map((e) => `- [${LIFE_KIND_LABEL[e.kind] ?? e.kind}] ${e.text}`).join("\n") || "- 何もしなかった"}\nいましていること：${state.doing?.what ?? "?"}`,
+  }).catch((e) => (console.error("appraise", e), undefined));
+  await saveInner(characterId, felt?.inner ?? after, "目を覚まして過ごした");
+  if (felt) await addLifeEvent(characterId, "feeling", `${felt.label}。${felt.why}`);
   return actions;
 }
 

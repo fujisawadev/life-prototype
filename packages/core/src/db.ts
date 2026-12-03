@@ -90,6 +90,13 @@ create table if not exists life_events (
   created_at timestamptz default now()
 );
 create index if not exists life_events_char_time on life_events (character_id, world_time desc);
+create table if not exists inner_history (
+  id serial primary key,
+  character_id text references characters(id),
+  at timestamptz default now(),
+  inner jsonb not null,
+  cause text not null
+);
 create table if not exists notes (
   id serial primary key,
   character_id text references characters(id),
