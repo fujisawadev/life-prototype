@@ -272,7 +272,7 @@ const SessionDigest = z.object({
     .array(
       z.object({
         kind: z.enum(["remind", "research"]).describe("remind＝決まった時刻に知らせる・声をかける。research＝調べて、分かったら伝える"),
-        what: z.string().describe("頼まれた内容を1文で。例：「7時に起こす」「明日の朝、ゴミの日だと知らせる」「週末の箱根の天気を調べる」"),
+        what: z.string().describe("キャラがすることを1文で。キャラにできるのは知らせることと調べることだけ。例：「7時に起きる時間だと知らせる」「お風呂のお湯を止める時間だと知らせる」「週末の箱根の天気を調べて伝える」"),
         dueAt: z
           .string()
           .describe("remind のときの時刻。日本時間で「YYYY-MM-DD HH:mm」。「今から10分後」など相対の言い方は、下の現在時刻から計算する。research なら空文字"),
