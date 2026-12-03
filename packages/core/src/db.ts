@@ -1,0 +1,169 @@
+import pg from "pg";
+import { PRESETS } from "./presets";
+import { WORLDS } from "./worlds";
+
+let pool: pg.Pool | undefined;
+let ready: Promise<void> | undefined;
+
+export function pool_(): pg.Pool {
+  if (!pool) {
+    const url = process.env.DATABASE_URL;
+    if (!url) throw new Error("DATABASE_URL が設定されていません");
+    pool = new pg.Pool({
+      connectionString: url,
+      ssl: process.env.PGSSL === "1" ? { rejectUnauthorized: false } : undefined,
+      max: 5,
+    });
+  }
+  return pool;
+}
+
+const SCHEMA = `
+create table if not exists app_user (
+  id int primary key,
+  name text not null default 'あなた',
+  call_name text not null default '',
+  created_at timestamptz default now()
+);
+create table if not exists characters (
+  id text primary key,
+  name text not null,
+  preset text,
+  profile jsonb not null,
+  state jsonb not null default '{}',
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+create table if not exists devices (
+  id text primary key,
+  character_id text references characters(id),
+  activation_code text,
+  activated_at timestamptz,
+  last_seen_at timestamptz,
+  info jsonb not null default '{}'
+);
+create table if not exists settings (
+  key text primary key,
+  value jsonb not null
+);
+create table if not exists sessions (
+  id serial primary key,
+  character_id text references characters(id),
+  source text not null,
+  started_at timestamptz default now(),
+  ended_at timestamptz,
+  summarized boolean not null default false
+);
+create table if not exists turns (
+  id serial primary key,
+  session_id int references sessions(id) on delete cascade,
+  role text not null,
+  text text not null,
+  metrics jsonb,
+  created_at timestamptz default now()
+);
+create table if not exists memories (
+  id serial primary key,
+  character_id text references characters(id),
+  kind text not null,
+  text text not null,
+  session_id int,
+  created_at timestamptz default now(),
+  deleted_at timestamptz
+);
+create table if not exists worlds (
+  id text primary key,
+  name text not null,
+  setting jsonb not null,
+  time_offset_minutes int not null default 0,
+  created_at timestamptz default now()
+);
+alter table characters add column if not exists world_id text references worlds(id);
+create table if not exists life_events (
+  id serial primary key,
+  world_id text references worlds(id),
+  character_id text references characters(id),
+  world_time timestamptz not null,
+  kind text not null,
+  text text not null,
+  data jsonb,
+  created_at timestamptz default now()
+);
+create index if not exists life_events_char_time on life_events (character_id, world_time desc);
+`;
+
+export const DEFAULT_SETTINGS: Settings = {
+  model: "claude-haiku-5-5",
+  safetyMode: false,
+  activeCharacterId: "haru",
+  nameCall: "sometimes",
+  openingFromMemory: true,
+  dailyMinutesLimit: 60,
+};
+
+export type Settings = {
+  model: "claude-haiku-5-5" | "claude-sonnet-5-5";
+  safetyMode: boolean;
+  activeCharacterId: string;
+  nameCall: "often" | "sometimes" | "rarely";
+  openingFromMemory: boolean;
+  dailyMinutesLimit: number;
+};
+
+async function init(): Promise<void> {
+  const p = pool_();
+  await p.query(SCHEMA);
+  await p.query(`insert into app_user (id) values (1) on conflict do nothing`);
+  for (const preset of PRESETS) {
+    await p.query(
+      `insert into characters (id, name, preset, profile) values ($1, $2, $3, $4) on conflict do nothing`,
+      [preset.id, preset.profile.identity.name, preset.id, JSON.stringify(preset.profile)],
+    );
+  }
+  for (const w of WORLDS) {
+    await p.query(`insert into worlds (id, name, setting) values ($1, $2, $3) on conflict do nothing`, [
+      w.id,
+      w.name,
+      JSON.stringify(w.setting),
+    ]);
+    for (const cid of w.residents) {
+      await p.query(`update characters set world_id = $2 where id = $1 and world_id is null`, [cid, w.id]);
+    }
+  }
+  for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
+    await p.query(`insert into settings (key, value) values ($1, $2) on conflict do nothing`, [
+      key,
+      JSON.stringify(value),
+    ]);
+  }
+}
+
+export function ensureSchema(): Promise<void> {
+  if (!ready) {
+    ready = init().catch((e) => {
+      ready = undefined;
+      throw e;
+    });
+  }
+  return ready;
+}
+
+export async function q<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+  await ensureSchema();
+  const r = await pool_().query(sql, params);
+  return r.rows as T[];
+}
+
+export async function getSettings(): Promise<Settings> {
+  const rows = await q<{ key: string; value: unknown }>(`select key, value from settings`);
+  const s = { ...DEFAULT_SETTINGS } as Record<string, unknown>;
+  for (const r of rows) s[r.key] = r.value;
+  return s as Settings;
+}
+
+export async function setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> {
+  await q(`insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = $2`, [
+    key,
+    JSON.stringify(value),
+  ]);
+}

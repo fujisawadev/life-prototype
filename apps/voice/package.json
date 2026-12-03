@@ -1,0 +1,22 @@
+{
+  "name": "voice",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=../../.env src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "opusscript": "^0.1.1",
+    "tsx": "^4.23.15",
+    "ws": "^8.23.1",
+    "@cp/core": "*"
+  }
+}

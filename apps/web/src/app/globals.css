@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-paper: #fafaf8;
+  --color-paper2: #f1f1ee;
+  --color-ink: #1c1c1b;
+  --color-body: #3d3d3b;
+  --color-sub: #6b6b66;
+  --color-note: #8a8a85;
+  --color-line: #deded9;
+  --color-ph: #e7e7e3;
+  --color-accent: #6e7f88;
+  --color-accent2: #8fa3ad;
+  --color-accent3: #b4c1c8;
+  --color-wash: #e6ecef;
+  --font-sans: var(--font-noto), "Hiragino Sans", sans-serif;
+  --font-mont: var(--font-mont), var(--font-noto), sans-serif;
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-body);
+  font-family: var(--font-sans);
+}
+
+.label {
+  font-family: var(--font-mont);
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  font-size: 11px;
+  color: var(--color-accent);
+  text-transform: uppercase;
+}
+
+.ph {
+  background: var(--color-ph);
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: #7d7d78;
+  font-size: 12px;
+  padding: 16px;
+  line-height: 1.6;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 999px;
+  padding: 14px 24px;
+  font-weight: 700;
+  font-size: 15px;
+  background: var(--color-ink);
+  color: var(--color-paper);
+  transition: opacity 0.15s;
+}
+.btn:hover {
+  opacity: 0.85;
+}
+.btn:disabled {
+  opacity: 0.35;
+}
+.btn-ghost {
+  background: transparent;
+  color: var(--color-ink);
+  border: 1px solid var(--color-line);
+}
+
+.field {
+  width: 100%;
+  border: 1px solid var(--color-line);
+  background: #fff;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 15px;
+  color: var(--color-ink);
+}
+.field:focus {
+  outline: 2px solid var(--color-accent3);
+  border-color: var(--color-accent);
+}
+
+.chip {
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 14px;
+  background: #fff;
+  color: var(--color-body);
+}
+.chip[data-on="true"] {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: var(--color-paper);
+}
+
+.card {
+  background: #fff;
+  border: 1px solid var(--color-line);
+  border-radius: 16px;
+  padding: 18px;
+}
+
+input[type="range"] {
+  accent-color: var(--color-ink);
+}

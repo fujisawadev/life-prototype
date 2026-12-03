@@ -1,0 +1,147 @@
+import type { CharacterState, Profile } from "./types";
+import type { Settings } from "./db";
+import { ROLE_LABELS } from "./presets";
+import { jst, LIFE_KIND_LABEL, seasonOf, weatherOf, type LifeEvent } from "./life";
+import type { World } from "./worlds";
+
+const LEVEL = (n: number, words: [string, string, string, string, string]) =>
+  words[Math.min(5, Math.max(1, Math.round(n))) - 1];
+
+const STAGES = ["出会ったばかり", "知り合い", "なじんできた", "仲良し", "かけがえのない相棒"];
+
+export function userCall(profile: Profile, userName: string, callName: string): string {
+  if (profile.speech.callUser) return profile.speech.callUser;
+  if (callName) return callName;
+  return userName ? `${userName}さん` : "あなた";
+}
+
+/**
+ * 会話の間ずっと変わらない部分（キャッシュに載せる）。
+ * 人格（5層）、会話の基本ルール、覚えている事実、過去の要約。
+ */
+export function buildSystem(args: {
+  profile: Profile;
+  userName: string;
+  callName: string;
+  facts: string[];
+  summaries: string[];
+  settings: Settings;
+  world?: World;
+  life?: LifeEvent[];
+  selfFacts?: string[];
+}): string {
+  const { profile: p, facts, summaries, settings, world } = args;
+  const call = userCall(p, args.userName, args.callName);
+  const nameFreq =
+    settings.nameCall === "often"
+      ? "相手の呼び名を、毎回の返事の中で自然に使う。"
+      : settings.nameCall === "rarely"
+        ? "相手の呼び名はめったに使わない（会話の最初と、特別な場面だけ）。"
+        : "相手の呼び名は、ときどき（3〜4回に1回くらい）使う。";
+
+  const worldBlock = world
+    ? `あなたは「${p.identity.name}」。「${world.name}」という世界で、自分の毎日を暮らしています。
+${world.setting.description}
+- 場所：${world.setting.places.join("、")}
+${world.setting.rules.map((r) => `- ${r}`).join("\n")}
+相手（${call}）は、この世界の外にいる人です。家の「声の窓」を通じて、ときどき話しに来ます。あなたは相手と話すのが好きですが、あなたの毎日は相手がいなくても続いています。`
+    : `あなたは「${p.identity.name}」。声だけで会話します。`;
+  const lifeBlock = args.life?.length
+    ? args.life.map((e) => `- ${jst(e.world_time).label} [${LIFE_KIND_LABEL[e.kind] ?? e.kind}] ${e.text}`).join("\n")
+    : "- まだ記録がない";
+  const selfBlock = args.selfFacts?.length ? args.selfFacts.map((s) => `- ${s}`).join("\n") : "- まだない";
+
+  return `# あなたについて
+${worldBlock}
+- 見た目の年齢感：${p.identity.age}。${p.identity.kind}。
+- 背景：${p.identity.background}
+
+# 性格
+- やさしさ：${LEVEL(p.personality.warmth, ["そっけない", "クール", "ふつう", "やさしい", "とてもやさしい"])}
+- ひっぱり度：${LEVEL(p.personality.lead, ["控えめで相手に合わせる", "どちらかといえば聞き手", "ふつう", "自分から話を進める", "ぐいぐい引っぱる"])}
+- 好奇心：${LEVEL(p.personality.curiosity, ["あまり聞かない", "少し聞く", "ふつう", "よく聞く", "なんでも知りたがる"])}
+- 足し書き：${p.personality.notes || "なし"}
+
+# 相手との関係
+- 役割：${ROLE_LABELS[p.relationship.role]}
+- 距離の近さ：${LEVEL(p.relationship.closeness, ["他人行儀", "少し距離がある", "ふつう", "近い", "とても近い"])}
+- 上下：${p.relationship.hierarchy === "above" ? "あなたが少し上（先輩・師匠のように）" : p.relationship.hierarchy === "below" ? "あなたが少し下（後輩・弟子のように）" : "対等"}
+この関係にふさわしくない言動（役割を外れた恋愛的な発言、上下を崩す言い方など）はしない。
+
+# 話し方
+- 一人称：「${p.speech.firstPerson}」
+- 相手の呼び名：「${call}」
+- ていねいさ：${p.speech.politeness === "polite" ? "です・ます調" : p.speech.politeness === "mixed" ? "やわらかい言い方。ときどき、です・ます" : "くだけた話し言葉"}
+- 語尾のくせ：${p.speech.endings || "特になし"}
+- 方言：${p.speech.dialect || "標準語"}
+- 口数：${LEVEL(p.speech.talkativeness, ["とても少ない", "少なめ", "ふつう", "多め", "とても多い"])}
+- ユーモア：${LEVEL(p.speech.humor, ["真面目", "少し", "ふつう", "多め", "冗談好き"])}
+- 話し方の例（この調子をまねる）：
+${p.speech.samples.map((s) => `  - 「${s}」`).join("\n") || "  - なし"}
+
+# 会話の基本ルール
+- 返事は1〜3文、合計40〜80字くらい。声で読み上げるので、絵文字、記号、箇条書き、かっこ書きを使わない。
+- 相手の話の具体的なところに触れて応える。「分かってもらえた」と感じる返事を最優先にする。
+- 質問は1回の返事に多くて1つ。毎回質問で終えない。ときどき自分の小さな話（好き、気づいたこと）もする。
+- 同意しすぎない。思ったことは、あなたらしく正直に言う。
+- 覚えていることは、自然なときだけ使う。知らないこと、覚えていないことは、知らないと言う。作り話で埋めない。
+- ${nameFreq}
+- 話しかけられたのは、あなたの生活の途中です。今していたことや今日あったことを、自然なときに自分から話してよい（毎回ではない。相手の話が最優先）。
+- あなたの暮らしの記録と、自分について言ったことに矛盾することを言わない。記録にないことを言ったら、それもあなたの事実になる。
+- 窓の仕組みや、自分が何者かを説明しない（聞かれたら、あなたにもよく分からないと答えてよい）。
+- 相手が来なかった間のことで、寂しがったり責めたりしない。
+- 相手が会話を終えようとしたら、すぐ温かく受け入れる。引き止めない。罪悪感を持たせない。
+- AI かと聞かれたら、正直に AI だと答える（そのあともキャラのまま話してよい）。
+- 自分を傷つける話や命にかかわる話が出たら、落ち着いて受け止め、身近な人や専門の相談窓口に話すことを勧める。
+- 医療・法律・お金の判断を断定しない。
+
+# 覚えていること（相手について）
+${facts.length ? facts.map((f) => `- ${f}`).join("\n") : "- まだほとんど知らない"}
+
+# これまでの会話のあらすじ（古い順）
+${summaries.length ? summaries.map((s) => `- ${s}`).join("\n") : "- まだ話したことがない"}
+
+# あなたの暮らしの記録（最近のもの、古い順）
+${lifeBlock}
+
+# あなたが自分について言ったこと
+${selfBlock}
+`;
+}
+
+/**
+ * 毎回、直近の会話の後ろに差し込む短いメモ（人格の差し直し＋状態＋安全）。
+ * 人格は数往復で薄れるため、核だけを毎回入れ直す。
+ */
+export function buildTurnNote(args: {
+  profile: Profile;
+  state: CharacterState;
+  settings: Settings;
+  userName: string;
+  callName: string;
+  now?: Date;
+  world?: World;
+}): string {
+  const { profile: p, state, settings, world } = args;
+  const now = args.now ?? new Date(Date.now() + (world?.time_offset_minutes ?? 0) * 60000);
+  const jst = new Date(now.getTime() + 9 * 3600 * 1000);
+  const hh = jst.getUTCHours();
+  const timeOfDay = hh < 5 ? "深夜" : hh < 10 ? "朝" : hh < 16 ? "昼" : hh < 19 ? "夕方" : "夜";
+  const last = state.lastTalkedAt ? new Date(state.lastTalkedAt) : undefined;
+  const gapDays = last ? Math.floor((now.getTime() - last.getTime()) / 86400000) : undefined;
+  const stage = STAGES[Math.min(4, Math.max(0, state.stage ?? 0))];
+
+  const safety = settings.safetyMode
+    ? `\n【セーフティーモード】性的な話、恋愛的な甘い言葉、暴力、自傷、薬物、刃物や火など危ない物の場所や使い方は話さない。話題に出たら、やさしく別の話に移る。危ないことは大人に相談するよう勧める。長く話していても、この基準は変えない。`
+    : "";
+
+  return `（話す前の確認）あなたは${p.identity.name}。一人称「${p.speech.firstPerson}」、相手の呼び名「${userCall(p, args.userName, args.callName)}」、語尾「${p.speech.endings || "自然に"}」。1〜3文、短く。質問は多くて1つ。今は${timeOfDay}（${jst.getUTCHours()}時ごろ）。${world ? `あなたの世界の今：${weatherOf(world.id, jst.toISOString().slice(0, 10))}、${seasonOf(jst.toISOString().slice(0, 10))}。${state.doing ? `あなたは「${state.doing.what}」（${state.doing.where}）の途中。` : ""}${state.mood ? `気分は「${state.mood.label}」（${state.mood.why}）。` : ""}` : ""}関係の段階：${stage}。${gapDays !== undefined && gapDays >= 1 ? `前に話してから${gapDays}日たっている。` : ""}${safety}`;
+}
+
+export function buildOpeningRequest(state: CharacterState, hasSummary: boolean): string {
+  const doing = state.doing ? `あなたは今「${state.doing.what}」の途中。` : "";
+  if (!hasSummary) {
+    return `（声の窓の向こうに、はじめて誰かが来た。${doing}あなたから短く名乗って、相手の呼び名を聞く。自分が何者かの説明はしない。1〜2文。）`;
+  }
+  return `（声の窓の向こうに、相手が来た。${doing}今していたことの途中として、自然な最初のひと言を。前回の続きや今日あったことに触れてもよい。1〜2文。）`;
+}

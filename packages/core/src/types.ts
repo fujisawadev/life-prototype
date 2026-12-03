@@ -1,0 +1,93 @@
+/** キャラの設定。研究にもとづく5層（素性・性格・関係・話し方・声）。 */
+export type Profile = {
+  identity: {
+    name: string;
+    /** 見た目の年齢感。例：「20代前半」「年齢不詳」 */
+    age: string;
+    /** 例：「女の子」「男の子」「性別なし」「ぬいぐるみの妖精」 */
+    kind: string;
+    /** ひとことの背景 */
+    background: string;
+  };
+  personality: {
+    /** やさしさ 1〜5（対人円環の温かさ） */
+    warmth: number;
+    /** ひっぱり度 1〜5（対人円環の支配性） */
+    lead: number;
+    /** 好奇心 1〜5 */
+    curiosity: number;
+    /** 自由記述の足し書き */
+    notes: string;
+  };
+  relationship: {
+    role: "friend" | "partner" | "family" | "lover" | "mentor" | "listener";
+    /** 距離の近さ 1〜5 */
+    closeness: number;
+    /** 上下 */
+    hierarchy: "equal" | "above" | "below";
+  };
+  speech: {
+    firstPerson: string;
+    /** 利用者の呼び方。空なら利用者の名前に「さん」 */
+    callUser: string;
+    politeness: "casual" | "mixed" | "polite";
+    /** 語尾のくせ。例：「〜だよ」「〜っす」 */
+    endings: string;
+    dialect: string;
+    /** 口数 1〜5 */
+    talkativeness: number;
+    /** ユーモア 1〜5 */
+    humor: number;
+    /** 話し方を固定するための例文 */
+    samples: string[];
+  };
+  voice: {
+    /** Azure の音声名。例：ja-JP-NanamiNeural */
+    name: string;
+    /** 話す速さ（%）。0 が標準 */
+    rate: number;
+    /** 高さ（%）。0 が標準 */
+    pitch: number;
+    /** Nanami のみ：chat / cheerful / customerservice */
+    style?: string;
+  };
+};
+
+export type CharacterState = {
+  /** 関係の段階 0〜4（出会い→知り合い→なじみ→仲良し→相棒） */
+  stage?: number;
+  talkDays?: number;
+  lastTalkedAt?: string;
+  totalTurns?: number;
+  /** 生活：今の気分（キャラ自身の状態。ユーザーの不在では下げない） */
+  mood?: { label: string; why: string };
+  /** 生活：今していること */
+  doing?: { what: string; where: string };
+  /** 生活：どの世界時刻まで生活を進めたか（ISO） */
+  lifeUntil?: string;
+};
+
+export type Character = {
+  id: string;
+  name: string;
+  preset: string | null;
+  profile: Profile;
+  state: CharacterState;
+};
+
+export type TurnMetrics = {
+  model: string;
+  /** 依頼してから最初の文字まで（ms） */
+  firstTokenMs: number;
+  /** 最初の1文ができるまで（ms） */
+  firstSentenceMs: number;
+  totalMs: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costUsd: number;
+  /** 音声側で足す値 */
+  sttMs?: number;
+  ttsFirstAudioMs?: number;
+};

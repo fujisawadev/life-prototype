@@ -1,0 +1,11 @@
+node_modules
+.next
+.env
+.env.local
+*.log
+.DS_Store
+dist
+firmware/*.bin
+firmware/*.zip
+firmware/.venv
+firmware/extracted

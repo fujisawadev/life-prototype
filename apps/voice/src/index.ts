@@ -1,0 +1,71 @@
+import http from "node:http";
+import { WebSocketServer } from "ws";
+import { advanceAllWorlds, ensureSchema } from "@cp/core";
+import { handleBrowser } from "./browser";
+import { handleDevice } from "./device";
+import { handleActivate, handleOta } from "./ota";
+import { sttAvailable } from "./stt";
+import { ttsAvailable } from "./tts";
+
+const PORT = Number(process.env.PORT || 8787);
+
+const readBody = (req: http.IncomingMessage) =>
+  new Promise<string>((resolve) => {
+    let s = "";
+    req.on("data", (c) => (s += c));
+    req.on("end", () => resolve(s));
+  });
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    if (url.pathname === "/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true, stt: sttAvailable(), tts: ttsAvailable(), llm: !!process.env.ANTHROPIC_API_KEY }));
+    }
+    if (url.pathname.replace(/\/$/, "") === "/xiaozhi/ota/activate" && req.method === "POST") {
+      await readBody(req);
+      return await handleActivate(req, res);
+    }
+    if (url.pathname.replace(/\/$/, "") === "/xiaozhi/ota" && (req.method === "POST" || req.method === "GET")) {
+      const body = req.method === "POST" ? await readBody(req) : "";
+      return await handleOta(req, res, body);
+    }
+    res.writeHead(404);
+    res.end("not found");
+  } catch (e) {
+    console.error(e);
+    res.writeHead(500);
+    res.end("error");
+  }
+});
+
+const wssBrowser = new WebSocketServer({ noServer: true });
+const wssDevice = new WebSocketServer({ noServer: true });
+wssBrowser.on("connection", (ws) => handleBrowser(ws));
+wssDevice.on("connection", (ws, req) => handleDevice(ws, req));
+
+server.on("upgrade", (req, socket, head) => {
+  const path = new URL(req.url ?? "/", "http://localhost").pathname.replace(/\/$/, "");
+  if (path === "/browser") {
+    wssBrowser.handleUpgrade(req, socket, head, (ws) => wssBrowser.emit("connection", ws, req));
+  } else if (path === "/xiaozhi/v1") {
+    wssDevice.handleUpgrade(req, socket, head, (ws) => wssDevice.emit("connection", ws, req));
+  } else {
+    socket.destroy();
+  }
+});
+
+ensureSchema()
+  .then(() => {
+    server.listen(PORT, () => console.log(`voice server :${PORT} stt=${sttAvailable()} tts=${ttsAvailable()}`));
+    // 話しかけられていない間も、実時間で生活を進める（15分ごと）
+    const tick = () => advanceAllWorlds().catch((e) => console.error("advanceAllWorlds", e));
+    setTimeout(tick, 5000);
+    setInterval(tick, 15 * 60 * 1000);
+  })
+  .catch((e) => {
+    console.error("DB の準備に失敗", e);
+    process.exit(1);
+  });
