@@ -74,24 +74,36 @@ function TalkTab(props: { state: AppState; characterId: string; onAfter: () => v
 
   const statusLabel: Record<string, string> = {
     connecting: "つないでいます…",
-    idle: "ボタンを押しているあいだ、話せます",
-    listening: "聞いています…",
+    idle: "長押しして話す／タップで始めて、もう一度タップで止める",
+    listening: "聞いています…（離すか、もう一度タップで止まる）",
     thinking: "考えています…",
     speaking: "話しています",
     error: "つながりません",
   };
 
+  // 長押しして離す、または、タップで始めてもう一度タップで止める
+  const downAt = useRef(0);
+  const toggled = useRef(false);
   const down = () => {
+    if (toggled.current) {
+      toggled.current = false;
+      talk.stopTalk();
+      return;
+    }
     if (talk.status === "idle" || talk.status === "speaking") {
       holding.current = true;
+      downAt.current = performance.now();
       void talk.startTalk();
     }
   };
   const up = () => {
-    if (holding.current) {
-      holding.current = false;
-      talk.stopTalk();
+    if (!holding.current) return;
+    holding.current = false;
+    if (performance.now() - downAt.current < 400) {
+      toggled.current = true; // 短いタップ：話し終わったらもう一度押して止める
+      return;
     }
+    talk.stopTalk();
   };
 
   return (
@@ -142,7 +154,6 @@ function TalkTab(props: { state: AppState; characterId: string; onAfter: () => v
             }}
             onPointerUp={up}
             onPointerCancel={up}
-            onPointerLeave={up}
           >
             <span className="font-mont text-xs font-bold tracking-widest text-paper">{talk.status === "listening" ? "…" : "TALK"}</span>
           </button>

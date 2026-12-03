@@ -141,7 +141,27 @@ export function useTalk(wsUrl: string, characterId: string | undefined) {
     };
   }, [wsUrl, characterId]);
 
+  // 準備中（マイクの許可待ちなど）に止めるよう言われたら、準備が終わった時点で止める
+  const starting = useRef(false);
+  const stopRequested = useRef(false);
+  const stopTalkRef = useRef<() => void>(() => {});
   const startTalk = useCallback(async () => {
+    starting.current = true;
+    stopRequested.current = false;
+    try {
+      await startTalkInner();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setStatus("idle");
+    } finally {
+      starting.current = false;
+    }
+    if (stopRequested.current) {
+      stopRequested.current = false;
+      stopTalkRef.current();
+    }
+  }, []);
+  const startTalkInner = async () => {
     setError("");
     ensureOut();
     speechSynthesis.cancel();
@@ -194,9 +214,13 @@ export function useTalk(wsUrl: string, characterId: string | undefined) {
     rec.current = r;
     r.start();
     setStatus("listening");
-  }, []);
+  };
 
   const stopTalk = useCallback(() => {
+    if (starting.current) {
+      stopRequested.current = true;
+      return;
+    }
     if (mic.current) {
       const m = mic.current;
       mic.current = null;
@@ -230,5 +254,6 @@ export function useTalk(wsUrl: string, characterId: string | undefined) {
     setStatus("thinking");
   }, []);
 
+  stopTalkRef.current = stopTalk;
   return { status, lines, partial, caps, error, startTalk, stopTalk, sendText, askOpening };
 }
