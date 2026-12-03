@@ -18,7 +18,7 @@ export default function Shop() {
     <div className="pb-10">
       <header className="px-5 pb-2 pt-5">
         <div className="flex items-center gap-2"><p className="eyebrow">SHOP</p><Demo>見本・価格は仮</Demo></div>
-        <h1 className="h-display mt-1 text-[28px]">好きな子のそばに、Sotto を</h1>
+        <h1 className="h-display mt-1 text-[28px]">好きな子の、そばに。</h1>
       </header>
 
       <section className="px-5 pt-3">
