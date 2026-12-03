@@ -31,8 +31,11 @@ export async function getWeather(loc: WorldSetting["location"]): Promise<Weather
       `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}` +
       `&current=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset` +
       `&timezone=Asia%2FTokyo&forecast_days=1`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    if (!res.ok) return hit?.w;
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000), cache: "no-store" });
+    if (!res.ok) {
+      console.error("weather http", res.status);
+      return hit?.w;
+    }
     const j = (await res.json()) as {
       current?: { temperature_2m?: number; weather_code?: number };
       daily?: { weather_code?: number[]; temperature_2m_max?: number[]; temperature_2m_min?: number[]; sunrise?: string[]; sunset?: string[] };
@@ -48,7 +51,8 @@ export async function getWeather(loc: WorldSetting["location"]): Promise<Weather
     };
     cache.set(key, { at: Date.now(), w });
     return w;
-  } catch {
+  } catch (e) {
+    console.error("weather", e instanceof Error ? `${e.name}: ${e.message} ${String((e as { cause?: unknown }).cause ?? "")}` : e);
     return hit?.w;
   }
 }
