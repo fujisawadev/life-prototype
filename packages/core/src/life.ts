@@ -505,7 +505,7 @@ export async function deliverDueReminders(): Promise<number> {
       const late = Date.now() - Date.parse(r.due_at!) > 10 * 60 * 1000;
       const res = await ai().messages.create({
         model: "claude-haiku-5-5",
-        max_tokens: 300,
+        max_tokens: 1000,
         messages: [
           {
             role: "user",
@@ -521,7 +521,10 @@ export async function deliverDueReminders(): Promise<number> {
           },
         ],
       });
-      const text = res.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim() || r.what;
+      let text = res.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
+      // 途中で切れた文は、最後の句点までで止める
+      if (res.stop_reason === "max_tokens") text = text.slice(0, text.lastIndexOf("。") + 1);
+      if (!text) text = r.what;
       await postToThread(r.character_id, text);
       await addLifeEvent(r.character_id, "request_done", `${r.what}：${text}`);
       await q(`update requests set status = 'done', result = $2, done_at = now() where id = $1`, [r.id, text]);
