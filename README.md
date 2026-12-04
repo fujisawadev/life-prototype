@@ -1,0 +1,62 @@
+# life-prototype
+
+置いておくと「話していない間も暮らしていて、自分から話しかけてくる」キャラクターの試作です。手のひらサイズの会話デバイス（AtomS3R）と、スマホのブラウザの両方で話せます。
+
+- 作った人：矢野（PM。エンジニアではありません）と Claude Code。2026年12月2日〜4日に作りました
+- 目的：体験を確かめるための試作です。製品のコードとしての設計や安全対策は、これから詰める前提です
+- 引き継ぎで知っておいてほしいこと（本体のアクティベーション、常に話せる構成とサーバーの選び方、AI の切り替え、既知の課題）は [docs/HANDOFF.md](docs/HANDOFF.md) にまとめています
+
+## 構成
+
+npm workspaces のモノレポです。言語はすべて TypeScript です。
+
+```
+packages/core   会話と暮らしの中身（DB、会話エンジン、キャラの内側の状態、heartbeat、頼まれごと、キャラ生成）
+apps/voice      音声サーバー（Node の http + ws）。本体とブラウザの音声、OTA／アクティベーション、定期実行
+apps/web        Next.js 16（App Router）＋ React 19 ＋ Tailwind v4。LP、アプリ画面、API
+```
+
+| サービス | 役割 | 主なエンドポイント |
+|---|---|---|
+| voice | 本体（xiaozhi-esp32 のファーム）との WebSocket、ブラウザの「押して話す」、30分ごとの heartbeat、1分ごとのお知らせ配信 | `/xiaozhi/ota/`、`/xiaozhi/ota/activate`、`wss /xiaozhi/v1/`（本体）、`wss /browser`、`/health` |
+| web | 画面と REST API（キャラ、記憶、暮らし、設定、アクティベーションの番号入力、キャラ生成） | `/api/*` |
+| Postgres | すべての状態 | 起動時に `ensureSchema()` がテーブルを作る（マイグレーションの仕組みはまだない） |
+
+### 外部サービス
+
+| 用途 | サービス | 使っている場所 |
+|---|---|---|
+| 会話・暮らし・記録・生成 | Anthropic Claude（Haiku 5.5 / Sonnet 5.5） | `packages/core` |
+| 聞き取り（STT） | Soniox `stt-rt-v6`（話し終わりの自動判定つき） | `apps/voice/src/stt.ts` |
+| 声（TTS） | Soniox `tts-rt-v2` | `apps/voice/src/tts.ts` |
+| 天気 | Open-Meteo（キー不要） | `packages/core/src/weather.ts` |
+
+## 手元で動かす
+
+Node 22 と Postgres が必要です。
+
+```bash
+npm install
+cp .env.example .env      # キーを入れる
+npm run dev:voice         # :8787
+npm run dev:web           # :3000
+```
+
+### 環境変数
+
+| 変数 | どこで使う | 内容 |
+|---|---|---|
+| `DATABASE_URL` | web, voice | Postgres の接続先 |
+| `PGSSL` | web, voice | `1` で SSL 接続 |
+| `ANTHROPIC_API_KEY` | web, voice | Claude |
+| `SONIOX_API_KEY` | web, voice | 聞き取りと声（web は声の試聴に使う） |
+| `SONIOX_MODEL` / `SONIOX_TTS_MODEL` | voice | 省略可。モデルの差し替え用 |
+| `TTS_CONCURRENCY` | voice | 声の合成の同時数（既定 1。Soniox の上限に合わせている） |
+| `PUBLIC_HOST` | voice | OTA が本体に返す WebSocket の行き先のホスト名 |
+| `DEVICE_TOKEN` | voice | 本体に渡すトークン（いまはサーバー側で検証していない） |
+| `NEXT_PUBLIC_VOICE_WS` | web | ブラウザがつなぐ voice の WebSocket の URL（ビルド時に埋め込まれる） |
+| `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | voice | 旧構成の名残。使っていない |
+
+## デプロイ（いま）
+
+Railway に web・voice・Postgres の3サービスを置いています（リージョンは US West）。`Dockerfile.web` と `Dockerfile.voice` でビルドし、`railway up --service <name>` で上げています。会社の環境に移すときは、どこに置いても動くはずです。ただし、本体から話しかける構成にするなら、置き場所の選び方が変わります（[docs/HANDOFF.md](docs/HANDOFF.md) の「常に話せる構成」）。
