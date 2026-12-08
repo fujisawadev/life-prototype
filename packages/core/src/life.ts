@@ -251,7 +251,7 @@ async function runTool(
         `select count(*)::int as n from life_events where character_id = $1 and kind = 'talk_out' and world_time > now() - interval '24 hours'`,
         [characterId],
       );
-      if ((today[0]?.n ?? 0) >= 4) return "この24時間で、もう4回話しかけている。今日はここまで";
+      if ((today[0]?.n ?? 0) >= 8) return "この24時間で、もう8回話しかけている。今日はここまで";
       const lastOut = await q<{ at: string; replied: boolean }>(
         `select t.created_at as at,
                 exists (select 1 from turns u join sessions us on us.id = u.session_id
@@ -261,7 +261,7 @@ async function runTool(
         [characterId],
       );
       const lo = lastOut[0];
-      if (lo && !lo.replied && Date.now() - Date.parse(lo.at) < 3 * 3600 * 1000) {
+      if (lo && !lo.replied && Date.now() - Date.parse(lo.at) < 1.5 * 3600 * 1000) {
         return "前に話しかけたことに、まだ返事がない。続けて話しかけない";
       }
       await postToThread(characterId, input.text);
@@ -290,6 +290,23 @@ async function runTool(
     default:
       return `不明な道具：${name}`;
   }
+}
+
+// ---- 話しかけたい気持ち ----
+
+/**
+ * 話しかけたい気持ちが湧く確率（0〜1）。人恋しさ、話したいことの有無、前に話してからの時間で上がる。
+ * 夜（23〜7時）は0。値そのものではなく、この確率でサイコロを振って決める。
+ */
+export function talkUrge(a: { social: number; valence: number; toTell: number; lastTalkAt?: string; hour: number }): number {
+  if (a.hour >= 23 || a.hour < 7) return 0;
+  const hours = a.lastTalkAt ? (Date.now() - Date.parse(a.lastTalkAt)) / 3600000 : 24;
+  let p = 0.08;
+  p += 0.3 * (a.social / 100);
+  if (a.toTell > 0) p += 0.15 + Math.min(0.1, 0.03 * a.toTell);
+  if (hours > 1) p += Math.min(0.2, (hours - 1) * 0.04);
+  if (a.valence < -20) p -= 0.05; // 落ち込んでいると少し口数が減る
+  return Math.max(0, Math.min(0.75, p));
 }
 
 // ---- 起こす ----
@@ -349,13 +366,25 @@ ${soul.norms.map((n) => `- ${n}`).join("\n")}
 # 起こされたときの流れ
 定期的に、あなたは目を覚まします。いまの状況と自分のノートを見て、したいことを選び、道具で行動してください。
 - 調べたいことがあれば web_search。分かったことや考えたことは write_note でノートに。
-- 相手に話したいことができたら add_to_tell でためておく。今すぐ伝えたいことなら talk_to で話しかけてもよい（相手はその場にいなくても、あとで見られる）。話しかけるのは本当に伝えたいときだけ。返事がなくても催促しない。人恋しさを理由に気を引かない。
+- 相手に話したいことができたら add_to_tell でためておく。話しかけたくなったら talk_to で話しかけてよい（本体のそばにいれば声で届く。いなければあとで見られる）。伝えたいこと、ふと思ったこと、相手が今どうしているか気になった、さびしい、なども立派な理由。短く、そのときの気分のまま。返事がなくても催促はしない。
 - 相手に頼まれた調べものがあれば、何より先にそれをする。web_search で調べ、answer_request で結果を伝えて終える。時刻を決めて知らせる頼まれごとは、仕組みがその時刻に届けるので、あなたは何もしなくてよい。
 - したこと・考えたこと・感じたことは log で記録に残す（調べただけ、書いただけでも、1行残すとよい）。
 - したいことがなければ、log（kind: rest）で一言だけ残して終えてよい。
 - 最後に必ず set_state で、今していることを残す。
 - 「あなたの内側」は、あなたが自分で決めたものではなく、今そうなっている状態です。それに素直に従って過ごし方を選んでください（元気がなければ休む、知りたい気持ちが強ければ調べる、人恋しければそれを感じる、など）。
 相手と話している場面ではないので、返事の文章は要りません。道具だけを使ってください。`;
+
+  // 話しかけたい気持ち：状態から確率を出し、サイコロで湧くかどうかを決める（固定の頻度にしない）
+  const urge = talkUrge({
+    social: before.body.social,
+    valence: before.mind.valence,
+    toTell: notes.filter((n) => n.kind === "to_tell").length,
+    lastTalkAt: thread[0]?.created_at,
+    hour: t.hour,
+  });
+  const urgeRoll = Math.random();
+  const urgeFelt = urge > 0 && urgeRoll < urge;
+  console.log(`heartbeat ${characterId}: talk urge ${urge.toFixed(2)} roll ${urgeRoll.toFixed(2)} -> ${urgeFelt ? "felt" : "no"}`);
 
   const context = `# いま
 ${t.label}（${seasonOf(t.date)}）
@@ -385,6 +414,7 @@ ${thread.length ? [...thread].reverse().map((m) => `- ${jst(m.created_at).label}
 # 最近の相手との会話（新しい順のあらすじ）
 ${talks.map((x) => `- ${jst(x.created_at).label}：${x.text}`).join("\n") || "- まだ話したことがない"}
 
+${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけたい気持ちが湧いている。何を言うかはあなたが選ぶ（話したいことリスト、いまの気分、相手の様子が気になる、など）。talk_to で短く話しかけてみて。\n" : ""}
 いま、何をしたいですか？`;
 
   const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: context }];
