@@ -79,6 +79,9 @@ create table if not exists worlds (
   created_at timestamptz default now()
 );
 alter table characters add column if not exists world_id text references worlds(id);
+alter table sessions add column if not exists delivered_at timestamptz;
+alter table devices add column if not exists online boolean not null default false;
+alter table devices add column if not exists pending_command text;
 create table if not exists life_events (
   id serial primary key,
   world_id text references worlds(id),
@@ -129,6 +132,7 @@ export const DEFAULT_SETTINGS: Settings = {
   nameCall: "sometimes",
   openingFromMemory: true,
   dailyMinutesLimit: 60,
+  addresseeCheck: true,
 };
 
 export type Settings = {
@@ -138,6 +142,10 @@ export type Settings = {
   nameCall: "often" | "sometimes" | "rarely";
   openingFromMemory: boolean;
   dailyMinutesLimit: number;
+  /** 聞き取った文が自分への話しかけかを確かめ、違えば返事をしない（テレビ対策） */
+  addresseeCheck: boolean;
+  /** voice が起動時に書く、配っている最新のファーム */
+  firmwareLatest?: { version: string; board: string };
 };
 
 async function init(): Promise<void> {

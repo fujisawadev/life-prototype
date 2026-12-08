@@ -154,8 +154,13 @@ export function buildTurnNote(args: {
   return `（話す前の確認）あなたは${p.identity.name}。一人称「${p.speech.firstPerson}」、相手の呼び名「${userCall(p, args.userName, args.callName)}」、語尾「${p.speech.endings || "自然に"}」。1〜3文、短く。質問は多くて1つ。今は${timeOfDay}（${jst.getUTCHours()}時ごろ）。${args.weather ? `${args.weather}。` : ""}${state.doing ? `あなたは「${state.doing.what}」の途中だった。` : ""}あなたは、頼まれた時刻に相手へ知らせることと、あとで調べて伝えることができる（会話のあとに仕組みが拾って、その時刻にチャットに届ける）。頼まれたら「〇時ね、知らせるよ」と引き受ける。前に「できない」と言っていたら、それは間違いだったので、今はできると伝えてよい。${args.innerText ? `いまのあなたの内側：${args.innerText}。この状態のまま、正直に話す（元気がなければ口数が減る、むっとしていればそっけない、など）。` : `関係の段階：${stage}。`}${gapDays !== undefined && gapDays >= 1 ? `前に話してから${gapDays}日たっている。` : ""}${safety}`;
 }
 
-export function buildOpeningRequest(state: CharacterState, hasSummary: boolean): string {
+export type OpeningScene = "arrived" | "lifted";
+
+export function buildOpeningRequest(state: CharacterState, hasSummary: boolean, scene: OpeningScene = "arrived"): string {
   const doing = state.doing ? `あなたは今「${state.doing.what}」の途中。` : "";
+  if (scene === "lifted" && hasSummary) {
+    return `（相手が、あなたがいる本体を手に取って持ち上げた。${doing}持ち上げられたことへの、今の気分のままの自然な反応を短く1文。うれしい、びっくり、眠い、など。説明や質問はしなくてよい。）`;
+  }
   if (!hasSummary) {
     return `（はじめて、本体の向こうに相手が来た。${doing}あなたから短く名乗って、相手の呼び名を聞く。自分が何者かの説明はしない。1〜2文。）`;
   }

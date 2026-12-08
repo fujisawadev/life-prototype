@@ -1,8 +1,9 @@
 import http from "node:http";
 import { WebSocketServer } from "ws";
-import { deliverDueReminders, ensureSchema, heartbeatAllWorlds } from "@cp/core";
+import { deliverDueReminders, ensureSchema, heartbeatAllWorlds, setSetting } from "@cp/core";
 import { handleBrowser } from "./browser";
-import { handleDevice } from "./device";
+import { connectedDevices, deliverToDevices, handleDevice } from "./device";
+import { firmwareFile, latestFirmware } from "./firmware";
 import { handleActivate, handleOta } from "./ota";
 import { sttAvailable } from "./stt";
 import { ttsAvailable } from "./tts";
@@ -23,6 +24,15 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: true, stt: sttAvailable(), tts: ttsAvailable(), llm: !!process.env.ANTHROPIC_API_KEY }));
+    }
+    if (url.pathname.startsWith("/firmware/") && req.method === "GET") {
+      const file = firmwareFile(url.pathname.slice("/firmware/".length));
+      if (!file) {
+        res.writeHead(404);
+        return res.end("not found");
+      }
+      res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": file.length });
+      return res.end(file);
     }
     if (url.pathname.replace(/\/$/, "") === "/xiaozhi/ota/activate" && req.method === "POST") {
       await readBody(req);
@@ -66,6 +76,12 @@ ensureSchema()
     setInterval(tick, 30 * 60 * 1000);
     // 頼まれた時刻になった「知らせて」を、1分ごとに確かめて届ける
     setInterval(() => deliverDueReminders().catch((e) => console.error("deliverDueReminders", e)), 60 * 1000);
+    // ハルからの話しかけ・頼まれた知らせを、つながっている本体に声で届ける。本体への指示（更新）も送る
+    setInterval(() => deliverToDevices().catch((e) => console.error("deliverToDevices", e)), 5 * 1000);
+    // 配っている最新のファームを、web から見えるように設定に書く
+    const fw = latestFirmware();
+    if (fw) setSetting("firmwareLatest", { version: fw.version, board: fw.board }).catch((e) => console.error("firmwareLatest", e));
+    console.log(`devices connected: ${connectedDevices.size}, firmware: ${fw?.version ?? "none"}`);
   })
   .catch((e) => {
     console.error("DB の準備に失敗", e);

@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { getSettings, q, type Settings } from "./db";
-import { buildOpeningRequest, buildSystem, buildTurnNote } from "./persona";
+import { buildOpeningRequest, buildSystem, buildTurnNote, type OpeningScene } from "./persona";
 import type { Character, CharacterState, TurnMetrics } from "./types";
 import { addLifeEvent, heartbeat, jst, listNotes, openRequests, recentLife, selfFacts, soulOf, worldNow, worldOfCharacter } from "./life";
 import { getWeather, weatherText } from "./weather";
@@ -128,7 +128,7 @@ async function* streamReply(
   sessionId: number,
   characterId: string,
   userText: string | null,
-  opts: { opening?: boolean; modelOverride?: Settings["model"] } = {},
+  opts: { opening?: boolean; scene?: OpeningScene; modelOverride?: Settings["model"] } = {},
 ): AsyncGenerator<ReplyEvent> {
   const t0 = Date.now();
   const l = liveSession(sessionId, characterId);
@@ -158,7 +158,7 @@ async function* streamReply(
     messages.push({ role: h.role, content: h.text });
   }
   const userContent = opts.opening
-    ? buildOpeningRequest(ctx.character.state, ctx.summaries.length > 0)
+    ? buildOpeningRequest(ctx.character.state, ctx.summaries.length > 0, opts.scene)
     : (userText ?? "");
   messages.push({ role: "user", content: userContent });
   messages.push({
@@ -244,8 +244,8 @@ export function reply(sessionId: number, characterId: string, userText: string, 
   return streamReply(sessionId, characterId, userText, { modelOverride });
 }
 
-export function opening(sessionId: number, characterId: string) {
-  return streamReply(sessionId, characterId, null, { opening: true });
+export function opening(sessionId: number, characterId: string, scene: OpeningScene = "arrived") {
+  return streamReply(sessionId, characterId, null, { opening: true, scene });
 }
 
 /** 音声側の計測値を、最後の返事の記録に足す */
@@ -390,4 +390,49 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
   // 調べものを頼まれたら、30分を待たずにすぐ起こす
   if (research) void heartbeat(cid, { force: true }).catch((e) => console.error("heartbeat", e));
   return { summarized: true };
+}
+
+/** 会話中のセッションの履歴に、外から届いた発言（ハルからの話しかけなど）を足す */
+export function appendLiveHistory(sessionId: number, role: "user" | "assistant", text: string): void {
+  live.get(sessionId)?.history.push({ role, text });
+}
+
+/**
+ * 聞き取った文が、このキャラへの話しかけかを確かめる（テレビのセリフや、ほかの人との会話を除くため）。
+ * 迷うときは話しかけとみなす。失敗したときも話しかけとみなす。
+ */
+export async function isAddressedToMe(characterId: string, text: string): Promise<boolean> {
+  try {
+    const c = await getCharacter(characterId);
+    const recent = await q<{ role: string; text: string }>(
+      `select t.role, t.text from turns t join sessions s on s.id = t.session_id
+       where s.character_id = $1 order by t.id desc limit 4`,
+      [characterId],
+    );
+    const ctxText = recent
+      .reverse()
+      .map((r) => `${r.role === "user" ? "相手" : c?.profile.identity.name ?? "キャラ"}：${r.text}`)
+      .join("\n");
+    const res = await ai().messages.create({
+      model: "claude-haiku-5-5",
+      max_tokens: 5,
+      thinking: { type: "disabled" } as Anthropic.ThinkingConfigParam,
+      messages: [
+        {
+          role: "user",
+          content: `部屋に置いた会話デバイスのキャラ「${c?.profile.identity.name ?? ""}」が、マイクで次の発言を拾った。これは持ち主がキャラに話しかけた言葉か。テレビ・動画の音声、ほかの人との会話、独り言なら no。迷うなら yes。yes か no だけで答える。
+
+直前のやりとり：
+${ctxText || "（なし）"}
+
+拾った発言：「${text}」`,
+        },
+      ],
+    });
+    const out = res.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim().toLowerCase();
+    return !out.startsWith("no");
+  } catch (e) {
+    console.error("isAddressedToMe", e);
+    return true;
+  }
 }

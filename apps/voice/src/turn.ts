@@ -1,4 +1,4 @@
-import { addTurnMetrics, getCharacter, opening, reply, type ReplyEvent } from "@cp/core";
+import { addTurnMetrics, getCharacter, opening, reply, type OpeningScene, type ReplyEvent } from "@cp/core";
 import { synth, ttsAvailable } from "./tts";
 
 /** 声の合成を同時にいくつまで走らせるか（Soniox の上限に合わせる） */
@@ -29,6 +29,8 @@ export type TurnSink = {
  * 1回のやりとり：返事を文ごとに受け取り、文ごとに音声合成して順番に流す。
  * 合成は1つずつ順番に行い、待っている文はまとめて作る。
  */
+export { withTtsSlot };
+
 export async function runTurn(args: {
   sessionId: number;
   characterId: string;
@@ -37,6 +39,8 @@ export async function runTurn(args: {
   sampleRate?: 16000 | 24000;
   sttMs?: number;
   withAudio?: boolean;
+  /** userText が null のときの場面（来た／持ち上げられた） */
+  scene?: OpeningScene;
 }) {
   const { sessionId, characterId, sink } = args;
   const character = await getCharacter(characterId);
@@ -91,7 +95,7 @@ export async function runTurn(args: {
 
   const gen: AsyncGenerator<ReplyEvent> = args.userText
     ? reply(sessionId, characterId, args.userText)
-    : opening(sessionId, characterId);
+    : opening(sessionId, characterId, args.scene);
   let index = 0;
   let finalText = "";
   let metrics: Record<string, unknown> = {};

@@ -5,7 +5,7 @@ export async function GET() {
     listCharacters(),
     getSettings(),
     q<{ name: string; call_name: string }>(`select name, call_name from app_user where id = 1`),
-    q(`select id, character_id, activation_code, activated_at, last_seen_at from devices order by last_seen_at desc nulls last`),
+    q(`select id, character_id, activation_code, activated_at, last_seen_at, online, pending_command, info->'application'->>'version' as fw_version from devices order by last_seen_at desc nulls last`),
   ]);
   return Response.json({
     characters,
