@@ -436,10 +436,13 @@ ${talks.map((x) => `- ${jst(x.created_at).label}：${x.text}`).join("\n") || "- 
     `select kind, text from life_events where character_id = $1 and world_time >= $2 order by world_time, id`,
     [characterId, now.toISOString()],
   );
+  // 元気を使うのは実際に動いたことだけ。休んだ（rest）記録や気持ちの記録は数えない。休めば少し戻る
+  const effort = done.filter((e) => !["rest", "feeling", "thought", "to_tell"].includes(e.kind));
   const after = tickBody(before, new Date(), {
     searches: done.filter((e) => e.kind === "search").length,
     notes: done.filter((e) => e.kind === "note").length,
-    actions: done.length,
+    actions: effort.length,
+    rested: effort.length === 0 && done.some((e) => e.kind === "rest"),
   });
   const felt = await appraise({
     name: character.name,

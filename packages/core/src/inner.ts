@@ -60,7 +60,7 @@ const asleepAt = (t: number) => {
   return h >= 23 || h < 7;
 };
 
-export type Acts = { searches?: number; notes?: number; actions?: number; talkTurns?: number };
+export type Acts = { searches?: number; notes?: number; actions?: number; talkTurns?: number; rested?: boolean };
 
 /**
  * 体に近い層：時間と行動で状態を動かす（規則）。
@@ -71,7 +71,8 @@ export function tickBody(inner: Inner, to: Date, acts: Acts = {}): Inner {
   const from = Date.parse(inner.updatedAt);
   const end = to.getTime();
   const step = 10 * 60 * 1000;
-  for (let t = from; t + step <= end; t += step) {
+  let t = from;
+  for (; t + step <= end; t += step) {
     const h = step / 3600000;
     if (asleepAt(t)) {
       next.body.energy += 12 * h;
@@ -87,6 +88,7 @@ export function tickBody(inner: Inner, to: Date, acts: Acts = {}): Inner {
   }
   next.body.curiosity -= 14 * (acts.searches ?? 0) + 4 * (acts.notes ?? 0);
   next.body.energy -= 3 * (acts.actions ?? 0) + 1.5 * (acts.talkTurns ?? 0);
+  if (acts.rested) next.body.energy += 8;
   if (acts.talkTurns) next.body.social -= Math.min(45, 8 * acts.talkTurns);
 
   next.body.energy = clamp(next.body.energy);
@@ -94,7 +96,8 @@ export function tickBody(inner: Inner, to: Date, acts: Acts = {}): Inner {
   next.body.social = clamp(next.body.social);
   next.mind.valence = clamp(next.mind.valence, -100, 100);
   next.mind.arousal = clamp(next.mind.arousal);
-  next.updatedAt = to.toISOString();
+  // 10分に満たない端数は次回に持ち越す（切り捨てると、こまめに呼ぶほど時間が消える）
+  next.updatedAt = new Date(Math.min(t, end)).toISOString();
   return next;
 }
 
