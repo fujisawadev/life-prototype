@@ -420,7 +420,11 @@ export async function isAddressedToMe(characterId: string, text: string): Promis
       messages: [
         {
           role: "user",
-          content: `部屋に置いた会話デバイスのキャラ「${c?.profile.identity.name ?? ""}」が、マイクで次の発言を拾った。これは持ち主がキャラに話しかけた言葉か。テレビ・動画の音声、ほかの人との会話、独り言なら no。迷うなら yes。yes か no だけで答える。
+          content: `部屋に置いた会話デバイスのキャラ「${c?.profile.identity.name ?? ""}」が、マイクで次の発言を拾った。このキャラは持ち主のそばにいる相棒なので、持ち主の独り言・つぶやき・ため息（「疲れた」「寒い」「よし」など）にも反応してよい。
+no にするのは、次のどちらかがはっきりしているときだけ：
+- テレビ・動画・ラジオの音声（ナレーション、ニュース、ドラマや番組のセリフ、CM など）
+- 持ち主がほかの人と話している（電話、同じ部屋の人との会話）
+それ以外、迷うときは yes。yes か no だけで答える。
 
 直前のやりとり：
 ${ctxText || "（なし）"}
