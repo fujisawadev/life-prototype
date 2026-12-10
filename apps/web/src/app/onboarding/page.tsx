@@ -23,7 +23,7 @@ export default function Onboarding() {
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-white px-6 py-8">
       <div className="mb-8 flex items-center justify-between">
-        <span className="font-mont text-base font-black tracking-[0.2em] text-ink">SOTTO</span>
+        <span className="font-mont text-base font-bold tracking-[0.2em] text-ink">SOTTO</span>
         <span className="text-xs text-note">{stage === "you" ? "1" : stage === "create" ? "2" : "3"} / 3</span>
       </div>
 

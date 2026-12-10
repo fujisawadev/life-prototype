@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Row, Toggle } from "@/components/companion";
-import { Avatar, Demo, SectionTitle, characterImage, useAppState } from "@/components/ui";
+import { Avatar, Demo, characterImage, useAppState } from "@/components/ui";
 import { api, type Settings } from "@/lib/client";
 
 export default function Me() {
@@ -25,76 +25,89 @@ export default function Me() {
   };
   const devices = state.devices.filter((d) => d.activated_at);
 
+  const chevron = (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-accent3" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+  );
+  const Head = ({ children }: { children: React.ReactNode }) => <h2 className="mb-2 px-1 text-[13px] font-semibold text-sub">{children}</h2>;
+  const select = "appearance-none bg-transparent pr-1 text-right text-[15px] text-sub outline-none";
+
   return (
-    <div className="space-y-10 px-5 pb-12 pt-5">
-      <header>
-        <h1 className="text-[30px] font-black tracking-[-0.01em] text-ink">設定</h1>
-      </header>
+    <div className="space-y-8 px-4 pb-12 pt-6">
+      <h1 className="px-1 text-[32px] font-bold leading-tight tracking-[-0.02em] text-ink">設定</h1>
 
-      <section>
-        <div className="flex items-center gap-4">
-          <Avatar size={56} />
-          <div className="flex-1 space-y-2">
-            <input className="field !py-2 text-sm" placeholder="お名前" value={name} onChange={(e) => setName(e.target.value)} />
-            <input className="field !py-2 text-sm" placeholder="呼ばれたい名前（任意）" value={call} onChange={(e) => setCall(e.target.value)} />
-          </div>
+      {/* あなた */}
+      <section className="card flex items-center gap-4">
+        <Avatar size={60} />
+        <div className="flex-1 space-y-2">
+          <input className="field !bg-white !py-2 text-[15px]" placeholder="お名前" value={name} onChange={(e) => setName(e.target.value)} />
+          <input className="field !bg-white !py-2 text-[15px]" placeholder="呼ばれたい名前（任意）" value={call} onChange={(e) => setCall(e.target.value)} />
+          <button
+            className="text-[15px] font-semibold text-ink"
+            onClick={async () => {
+              await api("/api/user", { method: "PUT", json: { name, call_name: call } });
+              setSaved(true);
+              setTimeout(() => setSaved(false), 1500);
+              void reload();
+            }}
+          >
+            {saved ? "保存しました" : "名前を保存"}
+          </button>
         </div>
-        <button
-          className="chip mt-3"
-          onClick={async () => {
-            await api("/api/user", { method: "PUT", json: { name, call_name: call } });
-            setSaved(true);
-            setTimeout(() => setSaved(false), 1500);
-            void reload();
-          }}
-        >
-          {saved ? "保存しました" : "名前を保存"}
-        </button>
       </section>
 
       <section>
-        <SectionTitle title="プラン" />
-        <Link href="/plan" className="flex items-center gap-4 rounded-2xl border border-line p-4">
+        <Head>プラン</Head>
+        <div className="ios-group"><Link href="/plan" className="flex items-center gap-3 py-3.5">
           <div className="flex-1">
-            <p className="text-sm font-bold text-ink">フリー <Demo>見本</Demo></p>
-            <p className="mt-1 text-xs leading-5 text-sub">試作では、すべての機能を使えます。Sotto Plus（月680円・仮）で、暮らしと話しかけが使える想定です。</p>
+            <p className="flex items-center gap-2 text-[15px] text-ink">フリー <Demo>見本</Demo></p>
+            <p className="mt-1 text-xs leading-5 text-note">試作では、すべての機能を使えます。Sotto Plus（月680円・仮）で、暮らしと話しかけが使える想定です。</p>
           </div>
-          <span className="text-note">›</span>
-        </Link>
+          {chevron}
+        </Link></div>
       </section>
 
       <section>
-        <SectionTitle title="キャラクター" sub="話す相手を切り替えると、本体の相手も替わります" />
-        <div className="space-y-3">
+        <Head>キャラクター</Head>
+        <div className="ios-group">
           {state.characters.map((c) => (
-            <div key={c.id} className="flex items-center gap-3">
-              <Avatar src={characterImage(c.preset)} size={48} />
-              <Link href={`/character/${c.id}`} className="flex-1">
-                <p className="text-sm font-bold text-ink">{c.name}</p>
-                <p className="text-xs text-sub">話した日 {c.state.talkDays ?? 0}日</p>
+            <div key={c.id} className="flex items-center gap-3 py-2.5">
+              <Link href={`/character/${c.id}`} className="flex flex-1 items-center gap-3">
+                <Avatar src={characterImage(c.preset)} size={44} />
+                <span className="flex-1">
+                  <span className="block text-[15px] text-ink">{c.name}</span>
+                  <span className="block text-xs text-note">話した日 {c.state.talkDays ?? 0}日</span>
+                </span>
               </Link>
               {c.id === active.id ? (
-                <span className="rounded-full bg-ink px-3 py-1 text-[11px] font-bold text-paper">話し中</span>
+                <span className="text-[13px] font-semibold text-ink">いまの子</span>
               ) : (
-                <button className="chip !py-1 text-xs" onClick={() => setS({ activeCharacterId: c.id })}>この子と話す</button>
+                <button className="chip !bg-white !py-1.5 text-[13px]" onClick={() => setS({ activeCharacterId: c.id })}>この子にする</button>
               )}
             </div>
           ))}
+          <Link href="/create" className="flex items-center gap-3 py-3.5 text-[15px] font-medium text-ink">
+            <span className="flex h-[44px] w-[44px] items-center justify-center rounded-full bg-white text-xl leading-none">＋</span>
+            新しい子を迎える
+          </Link>
         </div>
-        <Link href="/create" className="btn btn-ghost mt-4 w-full">＋ 新しい子を迎える</Link>
+        <p className="mt-2 px-1 text-xs text-note">切り替えると、本体の話し相手も替わります</p>
       </section>
 
       <section>
-        <SectionTitle title="Sotto（本体）" />
-        {devices.length === 0 && <p className="text-sm text-sub">まだつないでいません。</p>}
+        <Head>Sotto（本体）</Head>
         <div className="space-y-3">
           {devices.map((d) => (
-            <div key={d.id} className="rounded-2xl border border-line p-4 text-sm">
-              <p className="font-mont text-xs text-accent">{d.id}</p>
-              <div className="mt-2 flex items-center justify-between">
-                <span className="text-ink">話し相手</span>
+            <div key={d.id} className="ios-group">
+              <div className="flex items-center justify-between py-3">
+                <span className="font-mont text-[13px] text-sub">{d.id}</span>
+                <span className="flex items-center gap-1.5 text-[13px] text-sub">
+                  <span className={`h-1.5 w-1.5 rounded-full ${d.online ? "bg-[#34C759]" : "bg-note"}`} />
+                  {d.online ? "接続中" : `最後：${d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "まだ"}`}
+                </span>
+              </div>
+              <Row label="話し相手">
                 <select
-                  className="field !w-auto !py-1.5 text-sm"
+                  className={select}
                   value={d.character_id ?? ""}
                   onChange={async (e) => {
                     await api("/api/activate", { method: "PUT", json: { deviceId: d.id, characterId: e.target.value } });
@@ -103,57 +116,69 @@ export default function Me() {
                 >
                   {state.characters.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
-              </div>
-              <p className="mt-1 text-xs text-note">
-                {d.online ? "つながっています" : `最後につながった：${d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("ja-JP") : "まだ"}`}
-              </p>
+              </Row>
               <FirmwareRow device={d} latest={d.fw_board ? state.settings.firmwareLatest?.[d.fw_board] : undefined} reload={reload} />
             </div>
           ))}
+          <div className="ios-group">
+            <Link href="/activate" className="flex items-center justify-between py-3.5 text-[15px] text-ink">
+              {devices.length ? "別の Sotto をつなぐ" : "Sotto をつなぐ"}
+              {chevron}
+            </Link>
+          </div>
         </div>
-        <div className="mt-3 flex gap-2">
-          <Link href="/activate" className="chip">Sotto をつなぐ</Link>
-          <Link href="/shop" className="chip">ショップ</Link>
+      </section>
+
+      <section>
+        <Head>会話</Head>
+        <div className="ios-group">
+          <Toggle label="向こうから話しかける" hint="話したいことができたら、本体から声で話しかけてくる" on={state.settings.openingFromMemory} onChange={(v) => setS({ openingFromMemory: v })} />
+          <Toggle label="話しかけだけに答える" hint="テレビの声やほかの人との会話には返事をしない（判定に少し時間がかかる）" on={state.settings.addresseeCheck} onChange={(v) => setS({ addresseeCheck: v })} />
+          <Toggle label="セーフティーモード" hint="子どもが使うとき用。話さない話題を決め、引き止めない" on={state.settings.safetyMode} onChange={(v) => setS({ safetyMode: v })} />
+          <Row label="名前を呼ぶ頻度">
+            <select className={select} value={state.settings.nameCall} onChange={(e) => setS({ nameCall: e.target.value as Settings["nameCall"] })}>
+              <option value="often">よく呼ぶ</option>
+              <option value="sometimes">ときどき</option>
+              <option value="rarely">めったに呼ばない</option>
+            </select>
+          </Row>
+        </div>
+        <p className="mt-2 px-1 text-xs text-note">試作のあいだ、この欄と開発者向けの設定は、使っている全員に効きます。</p>
+      </section>
+
+      <section>
+        <Head>開発者向け（試作）</Head>
+        <div className="ios-group">
+          <Row label="会話のモデル" hint="Haiku は速くて安い">
+            <select className={select} value={state.settings.model} onChange={(e) => setS({ model: e.target.value as Settings["model"] })}>
+              <option value="claude-haiku-5-5">Haiku 5.5</option>
+              <option value="claude-sonnet-5-5">Sonnet 5.5</option>
+            </select>
+          </Row>
+          <Link href="/me/logs" className="flex items-center justify-between py-3.5 text-[15px] text-ink">
+            返事の速さと費用の記録
+            {chevron}
+          </Link>
         </div>
       </section>
 
-      <section className="space-y-5">
-        <SectionTitle title="会話の設定" />
-        <p className="text-xs text-note">試作のあいだ、この欄と開発者向けの設定は、使っている全員に効きます。</p>
-        <Toggle label="向こうから話しかける" hint="話したいことができたら、本体から声で話しかけてくる" on={state.settings.openingFromMemory} onChange={(v) => setS({ openingFromMemory: v })} />
-        <Toggle label="話しかけだけに答える" hint="テレビの声やほかの人との会話には返事をしない（判定に少し時間がかかる）" on={state.settings.addresseeCheck} onChange={(v) => setS({ addresseeCheck: v })} />
-        <Toggle label="セーフティーモード" hint="子どもが使うとき用。話さない話題を決め、引き止めない" on={state.settings.safetyMode} onChange={(v) => setS({ safetyMode: v })} />
-        <Row label="名前を呼ぶ頻度">
-          <select className="field !w-auto !py-2 text-sm" value={state.settings.nameCall} onChange={(e) => setS({ nameCall: e.target.value as Settings["nameCall"] })}>
-            <option value="often">よく呼ぶ</option>
-            <option value="sometimes">ときどき</option>
-            <option value="rarely">めったに呼ばない</option>
-          </select>
-        </Row>
-      </section>
-
-      <section className="space-y-4 rounded-2xl bg-paper2 p-5">
-        <p className="text-xs font-bold text-sub">開発者向け（試作）</p>
-        <Row label="会話のモデル" hint="Haiku は速くて安い">
-          <select className="field !w-auto !py-2 text-sm" value={state.settings.model} onChange={(e) => setS({ model: e.target.value as Settings["model"] })}>
-            <option value="claude-haiku-5-5">Claude Haiku 5.5</option>
-            <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
-          </select>
-        </Row>
-        <Link href="/me/logs" className="block text-sm text-ink underline underline-offset-4">返事の速さと費用の記録</Link>
-      </section>
-
-      <section className="flex items-center justify-between text-sm">
-        <span className="text-sub">ID：{state.user.login}</span>
-        <button
-          className="chip"
-          onClick={async () => {
-            await api("/api/auth/logout", { method: "POST" });
-            router.replace("/login");
-          }}
-        >
-          ログアウト
-        </button>
+      <section>
+        <Head>アカウント</Head>
+        <div className="ios-group">
+          <div className="flex items-center justify-between py-3.5 text-[15px]">
+            <span className="text-ink">ID</span>
+            <span className="text-sub">{state.user.login}</span>
+          </div>
+          <button
+            className="block w-full py-3.5 text-left text-[15px] text-[#FF3B30]"
+            onClick={async () => {
+              await api("/api/auth/logout", { method: "POST" });
+              router.replace("/login");
+            }}
+          >
+            ログアウト
+          </button>
+        </div>
       </section>
     </div>
   );
@@ -184,13 +209,13 @@ function FirmwareRow({
   const hasUpdate = !!latest && !!current && newer(latest, current);
   const waiting = asked || device.pending_command === "reboot";
   return (
-    <div className="mt-3 border-t border-line pt-3">
-      <div className="flex items-center justify-between">
+    <div className="py-3">
+      <div className="flex items-center justify-between text-[15px]">
         <span className="text-ink">ソフトウェア</span>
-        <span className="font-mont text-xs text-sub">{current ?? "不明"}</span>
+        <span className="font-mont text-sub">{current ?? "不明"}</span>
       </div>
       {hasUpdate && (
-        <div className="mt-2 rounded-xl bg-paper2 p-3">
+        <div className="mt-2 rounded-2xl bg-white p-3">
           <p className="text-xs text-ink">新しいバージョン {latest} があります</p>
           <p className="mt-1 text-xs text-note">
             {device.online

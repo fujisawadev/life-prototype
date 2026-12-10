@@ -25,8 +25,8 @@ export default function Plan() {
             <div key={p.id} className={`rounded-3xl p-6 ${p.highlight ? "bg-ink text-paper" : "border border-line"}`}>
               <p className={`text-xs font-bold ${p.highlight ? "opacity-70" : "text-accent"}`}>{p.lead}</p>
               <div className="mt-1 flex items-baseline justify-between">
-                <p className="text-xl font-black">{p.name}</p>
-                <p className="text-lg font-black">{p.price === 0 ? "無料" : `${yen(p.price)}／月`}</p>
+                <p className="text-xl font-bold">{p.name}</p>
+                <p className="text-lg font-bold">{p.price === 0 ? "無料" : `${yen(p.price)}／月`}</p>
               </div>
               <ul className="mt-4 space-y-2 text-sm">
                 {p.items.map((i) => (
@@ -38,7 +38,7 @@ export default function Plan() {
           ))}
         </div>
 
-        <h2 className="mt-10 text-lg font-black text-ink">ひとつずつ選べるもの</h2>
+        <h2 className="mt-10 text-lg font-bold text-ink">ひとつずつ選べるもの</h2>
         <div className="mt-3 divide-y divide-line rounded-2xl border border-line">
           {OTHERS.map((o) => (
             <div key={o.t} className="px-4 py-3">
@@ -54,7 +54,7 @@ export default function Plan() {
       </div>
 
       <Sheet open={sheet} onClose={() => setSheet(false)}>
-        <div className="flex items-center gap-2"><p className="text-lg font-black text-ink">Sotto Plus（見本）</p><Demo /></div>
+        <div className="flex items-center gap-2"><p className="text-lg font-bold text-ink">Sotto Plus（見本）</p><Demo /></div>
         <p className="mt-3 text-sm leading-7 text-body">ここでアプリ内課金の画面が開く想定です。試作では、Plus の機能（暮らし、話しかけ、頼まれごと）はすでに誰でも使えます。</p>
         <button className="btn mt-6 w-full" onClick={() => setSheet(false)}>閉じる</button>
       </Sheet>

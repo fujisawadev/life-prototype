@@ -36,7 +36,7 @@ export default function Explore() {
         <section className="px-5 pt-3">
           <Link href="/create?mode=describe" className="block overflow-hidden rounded-3xl bg-ink p-6 text-paper">
             <p className="text-xs font-bold opacity-70">いちばんかんたん</p>
-            <p className="mt-2 text-xl font-black leading-snug">言葉で伝えるだけで、<br />その子ができる</p>
+            <p className="mt-2 text-xl font-bold leading-snug">言葉で伝えるだけで、<br />その子ができる</p>
             <p className="mt-2 text-xs leading-5 opacity-75">「料理好きで関西弁の幼なじみ」「あの作品のあの子っぽく」。性格・話し方・声まで、まとめて決めます。</p>
             <span className="mt-4 inline-block rounded-full bg-paper px-4 py-2 text-xs font-bold text-ink">言葉でつくる</span>
           </Link>
@@ -82,7 +82,7 @@ export default function Explore() {
           <section className="px-5 pt-10">
             <div className="rounded-3xl border border-line p-6">
               <div className="flex items-center gap-2"><p className="text-xs font-bold text-accent">クリエイターの方へ</p><Demo>見本</Demo></div>
-              <p className="mt-2 text-lg font-black text-ink">あなたの作った子を、誰かの話し相手に</p>
+              <p className="mt-2 text-lg font-bold text-ink">あなたの作った子を、誰かの話し相手に</p>
               <p className="mt-2 text-xs leading-5 text-sub">性格・話し方・声の組み合わせをテンプレートとして公開できます。有料にした場合は、売上の一部を受け取れます。既存の作品のキャラクターや、特定の人に似せた声は公開できません。</p>
             </div>
           </section>

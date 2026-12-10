@@ -132,18 +132,18 @@ export function AppNav() {
 
 export function TopBar(props: { title?: string; back?: string; right?: React.ReactNode; big?: boolean }) {
   return (
-    <header className="sticky top-0 z-10 bg-white/95 px-5 pb-3 pt-4 backdrop-blur">
+    <header className="sticky top-0 z-10 bg-white/85 px-4 pb-3 pt-3 backdrop-blur-xl">
       <div className="flex min-h-8 items-center gap-3">
         {props.back && (
           <Link href={props.back} aria-label="もどる" className="-ml-1 flex h-8 w-8 items-center justify-center rounded-full hover:bg-paper2">
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round"><path d="m15 5-7 7 7 7" /></svg>
           </Link>
         )}
-        {props.title && !props.big && <p className="flex-1 text-base font-bold text-ink">{props.title}</p>}
+        {props.title && !props.big && <p className="flex-1 text-[17px] font-semibold text-ink">{props.title}</p>}
         {(!props.title || props.big) && <span className="flex-1" />}
         {props.right}
       </div>
-      {props.title && props.big && <h1 className="h-display mt-2 text-[28px]">{props.title}</h1>}
+      {props.title && props.big && <h1 className="mt-1 text-[32px] font-bold leading-tight tracking-[-0.02em] text-ink">{props.title}</h1>}
     </header>
   );
 }
@@ -152,9 +152,9 @@ export function TopBar(props: { title?: string; back?: string; right?: React.Rea
 export function Sheet(props: { open: boolean; onClose: () => void; children: React.ReactNode }) {
   if (!props.open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40" onClick={props.onClose}>
-      <div className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-6 pb-10" onClick={(e) => e.stopPropagation()}>
-        <div className="mx-auto mb-5 h-1 w-10 rounded-full bg-line" />
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/30 backdrop-blur-[2px]" onClick={props.onClose}>
+      <div className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-[28px] bg-white px-5 pb-10 pt-3 shadow-[0_-8px_30px_rgba(0,0,0,0.12)]" onClick={(e) => e.stopPropagation()}>
+        <div className="mx-auto mb-5 h-[5px] w-9 rounded-full bg-[#d1d1d6]" />
         {props.children}
       </div>
     </div>
@@ -165,12 +165,13 @@ export function SectionTitle(props: { title: string; sub?: string; href?: string
   return (
     <div className="mb-3 flex items-end justify-between gap-3">
       <div>
-        <h2 className="text-lg font-black text-ink">{props.title}</h2>
+        <h2 className="text-[20px] font-bold tracking-[-0.01em] text-ink">{props.title}</h2>
         {props.sub && <p className="mt-0.5 text-xs text-sub">{props.sub}</p>}
       </div>
       {props.href && (
-        <Link href={props.href} className="shrink-0 text-xs font-bold text-ink underline underline-offset-4">
+        <Link href={props.href} className="flex shrink-0 items-center gap-0.5 text-sm font-semibold text-ink">
           {props.more ?? "すべて見る"}
+          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
         </Link>
       )}
     </div>
@@ -182,7 +183,9 @@ export function Avatar({ src, size = 40 }: { src?: string; size?: number }) {
     // eslint-disable-next-line @next/next/no-img-element
     <img src={src} alt="" className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />
   ) : (
-    <div className="shrink-0 rounded-full bg-paper2" style={{ width: size, height: size }} />
+    <div className="flex shrink-0 items-center justify-center rounded-full bg-white text-accent2" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 24 24" style={{ width: size * 0.5, height: size * 0.5 }} fill="currentColor"><circle cx="12" cy="8" r="4" /><path d="M4 20c0-4.4 3.6-7 8-7s8 2.6 8 7z" /></svg>
+    </div>
   );
 }
 

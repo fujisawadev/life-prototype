@@ -60,11 +60,11 @@ export default function Activate() {
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-6 py-8">
       <div className="mb-6 flex items-center justify-between">
-        <span className="font-mont text-base font-black tracking-[0.2em] text-ink">SOTTO</span>
+        <span className="font-mont text-base font-bold tracking-[0.2em] text-ink">SOTTO</span>
         <Link href="/home" className="text-xs text-sub underline">本体なしで試す</Link>
       </div>
       <p className="label">ACTIVATE</p>
-      <h1 className="mt-2 text-2xl font-black text-ink">{step < 4 ? `Sotto と${name}をつなぐ` : "つながりました"}</h1>
+      <h1 className="mt-2 text-2xl font-bold text-ink">{step < 4 ? `Sotto と${name}をつなぐ` : "つながりました"}</h1>
 
       {step < 4 && (
         <>

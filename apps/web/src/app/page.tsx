@@ -49,7 +49,7 @@ export default function Landing() {
     <div className="flex flex-col bg-white">
       <header className="sticky top-0 z-30 border-b border-line/60 bg-white/85 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3">
-          <Link href="/" className="font-mont text-lg font-black tracking-[0.2em] text-ink">
+          <Link href="/" className="font-mont text-lg font-bold tracking-[0.2em] text-ink">
             SOTTO<span className="ml-1 align-top text-[10px] font-bold tracking-normal text-note">仮</span>
           </Link>
           <nav className="hidden gap-8 text-sm text-body md:flex">
@@ -71,7 +71,7 @@ export default function Landing() {
         <div className="absolute inset-0 bg-gradient-to-t from-ink/70 via-ink/10 to-transparent" />
         <div className="absolute inset-x-0 bottom-0 mx-auto max-w-6xl px-5 pb-14 text-white">
           <p className="text-sm font-bold opacity-80">Sotto（仮）・試作</p>
-          <h1 className="mt-3 text-[44px] font-black leading-[1.1] tracking-tight md:text-[72px]">好きな子が、<br />話しはじめる。</h1>
+          <h1 className="mt-3 text-[44px] font-bold leading-[1.1] tracking-tight md:text-[72px]">好きな子が、<br />話しはじめる。</h1>
           <p className="mt-5 max-w-xl text-[16px] leading-8 opacity-95">小さな Sotto を、好きな子のそばに置くだけ。あなたと同じ空の下で自分の毎日を過ごし、あなたを覚えて話す相手になります。</p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link href="/signup" className="btn !bg-white !text-ink">はじめる</Link>
@@ -99,7 +99,7 @@ export default function Landing() {
             {features.map((f) => (
               <div key={f.t}>
                 <img src={f.img} alt="" className="aspect-[4/3] w-full rounded-3xl object-cover" />
-                <h3 className="mt-5 text-xl font-black text-ink">{f.t}</h3>
+                <h3 className="mt-5 text-xl font-bold text-ink">{f.t}</h3>
                 <p className="mt-2 text-[15px] leading-7 text-body">{f.b}</p>
               </div>
             ))}
@@ -112,7 +112,7 @@ export default function Landing() {
         <div className="mx-auto grid max-w-6xl gap-12 px-5 md:grid-cols-2">
           <div>
             <p className="text-xs font-bold tracking-[0.15em] opacity-60">ITS OWN DAY</p>
-            <h2 className="mt-3 text-3xl font-black leading-tight md:text-5xl">あなたがいない間も、<br />その子は過ごしている。</h2>
+            <h2 className="mt-3 text-3xl font-bold leading-tight md:text-5xl">あなたがいない間も、<br />その子は過ごしている。</h2>
             <p className="mt-6 text-[15px] leading-8 opacity-80">30分ごとに目を覚まし、本物の時刻と天気を見て、自分ですることを選びます。話しかけると、していたことの途中として出てきます。外にいるときは、話しかけがアプリに届きます。</p>
           </div>
           <div className="space-y-4">
@@ -137,8 +137,8 @@ export default function Landing() {
           <div className="mt-10 grid gap-4 md:grid-cols-3">
             {ways.map((w, i) => (
               <div key={w.t} className={`rounded-3xl p-7 ${i === 0 ? "bg-ink text-paper" : "bg-paper"}`}>
-                <p className={`font-mont text-sm font-black ${i === 0 ? "opacity-60" : "text-accent"}`}>0{i + 1}</p>
-                <p className="mt-2 text-xl font-black">{w.t}</p>
+                <p className={`font-mont text-sm font-bold ${i === 0 ? "opacity-60" : "text-accent"}`}>0{i + 1}</p>
+                <p className="mt-2 text-xl font-bold">{w.t}</p>
                 <p className={`mt-2 text-sm leading-7 ${i === 0 ? "opacity-80" : "text-body"}`}>{w.b}</p>
               </div>
             ))}
@@ -182,7 +182,7 @@ export default function Landing() {
               <div key={p.id} className="rounded-3xl bg-paper p-5">
                 <img src={p.image} alt="" className="aspect-square w-full rounded-2xl object-cover" />
                 <p className="mt-4 text-xs font-bold text-accent">{p.style}</p>
-                <p className="mt-1 text-lg font-black text-ink">{p.name}</p>
+                <p className="mt-1 text-lg font-bold text-ink">{p.name}</p>
                 <p className="mt-1 text-sm leading-6 text-sub">{p.lead}</p>
               </div>
             ))}
@@ -198,17 +198,17 @@ export default function Landing() {
           <div className="mt-10 grid gap-4 md:grid-cols-3">
             <div className="rounded-3xl bg-white p-7">
               <p className="text-sm font-bold text-accent">本体</p>
-              <p className="mt-2 text-2xl font-black text-ink">{yen(PRODUCTS[0].price)}〜</p>
+              <p className="mt-2 text-2xl font-bold text-ink">{yen(PRODUCTS[0].price)}〜</p>
               <p className="mt-2 text-sm leading-7 text-body">スターターセット。Sotto 単体は {yen(PRODUCTS[1].price)}。アプリだけなら0円ではじめられます。</p>
             </div>
             <div className="rounded-3xl bg-ink p-7 text-paper">
               <p className="text-sm font-bold opacity-70">Sotto Plus</p>
-              <p className="mt-2 text-2xl font-black">月680円</p>
+              <p className="mt-2 text-2xl font-bold">月680円</p>
               <p className="mt-2 text-sm leading-7 opacity-80">その子の暮らし、向こうからの話しかけと頼まれごと、ずっと覚えている記憶、3人までのキャラクター。</p>
             </div>
             <div className="rounded-3xl bg-white p-7">
               <p className="text-sm font-bold text-accent">ひとつずつ</p>
-              <p className="mt-2 text-2xl font-black text-ink">好きなだけ</p>
+              <p className="mt-2 text-2xl font-bold text-ink">好きなだけ</p>
               <p className="mt-2 text-sm leading-7 text-body">公式コラボのキャラクター、声優さんの公式ボイス、クリエイターのテンプレート、アクセサリ。</p>
             </div>
           </div>
@@ -222,7 +222,7 @@ export default function Landing() {
           <div className="mt-10 grid gap-x-10 gap-y-8 md:grid-cols-2">
             {trust.map((t) => (
               <div key={t.t} className="border-t border-line pt-5">
-                <p className="text-lg font-black text-ink">{t.t}</p>
+                <p className="text-lg font-bold text-ink">{t.t}</p>
                 <p className="mt-2 text-[15px] leading-7 text-body">{t.b}</p>
               </div>
             ))}
@@ -253,7 +253,7 @@ export default function Landing() {
         <img src="/img/talk.jpg" alt="" className="h-[60dvh] min-h-[420px] w-full object-cover" />
         <div className="absolute inset-0 bg-ink/45" />
         <div className="absolute inset-0 flex flex-col items-center justify-center px-5 text-center text-white">
-          <h2 className="text-3xl font-black md:text-5xl">あなたの好きな子と、話してみる。</h2>
+          <h2 className="text-3xl font-bold md:text-5xl">あなたの好きな子と、話してみる。</h2>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <Link href="/signup" className="btn !bg-white !text-ink">はじめる</Link>
             <Link href="/home" className="btn !border !border-white/60 !bg-transparent">アプリで試してみる</Link>

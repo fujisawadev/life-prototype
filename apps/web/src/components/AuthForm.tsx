@@ -17,9 +17,9 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-6 py-10">
-      <Link href="/" className="font-mont text-lg font-black tracking-[0.2em] text-ink">SOTTO</Link>
+      <Link href="/" className="font-mont text-lg font-bold tracking-[0.2em] text-ink">SOTTO</Link>
       <p className="label mt-10">{signup ? "SIGN UP" : "LOG IN"}</p>
-      <h1 className="mt-2 text-2xl font-black text-ink">{signup ? "アカウントを作る" : "ログイン"}</h1>
+      <h1 className="mt-2 text-2xl font-bold text-ink">{signup ? "アカウントを作る" : "ログイン"}</h1>
       <p className="mt-2 text-sm text-sub">
         {signup
           ? "記憶と設定は、このアカウントに保存されます。いまは社内の試用だけなので、チームの合言葉が要ります。"

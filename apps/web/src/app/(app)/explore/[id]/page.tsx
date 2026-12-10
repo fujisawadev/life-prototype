@@ -87,7 +87,7 @@ export default function TemplateDetail() {
 
       <div className="fixed inset-x-0 bottom-[61px] z-20 mx-auto flex max-w-md items-center gap-4 border-t border-line bg-white px-5 py-3">
         <div className="flex-1">
-          <p className="text-base font-black text-ink">{t.inPlan ? "Plus で使える" : yen(t.price)}</p>
+          <p className="text-base font-bold text-ink">{t.inPlan ? "Plus で使える" : yen(t.price)}</p>
           <p className="text-[10px] text-note">{t.price > 0 ? "買い切り（仮）" : "価格は仮"}</p>
         </div>
         {usable ? (
@@ -98,7 +98,7 @@ export default function TemplateDetail() {
       </div>
 
       <Sheet open={buy} onClose={() => setBuy(false)}>
-        <div className="flex items-center gap-2"><p className="text-lg font-black text-ink">購入（見本）</p><Demo /></div>
+        <div className="flex items-center gap-2"><p className="text-lg font-bold text-ink">購入（見本）</p><Demo /></div>
         <p className="mt-3 text-sm leading-7 text-body">
           ここで {t.name}（{yen(t.price)}）を買う流れになります。支払いはアプリ内課金で、迎えた子はアカウントに残り、本体を替えても続きます。
           {t.category === "official" && "公式コラボは、売上の一部が作品の会社に入ります。"}

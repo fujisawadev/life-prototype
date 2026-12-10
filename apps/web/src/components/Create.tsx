@@ -52,15 +52,15 @@ export function Create(props: { state: AppState; onDone: (id: string) => void; i
         <div className="mt-6 space-y-3">
           <button className="block w-full overflow-hidden rounded-3xl bg-ink p-5 text-left text-paper" onClick={() => setMode("describe")}>
             <p className="text-xs font-bold opacity-70">いちばんかんたん</p>
-            <p className="mt-1 text-lg font-black">言葉で伝える</p>
+            <p className="mt-1 text-lg font-bold">言葉で伝える</p>
             <p className="mt-1 text-xs leading-5 opacity-75">「料理好きで関西弁の幼なじみ」のように書くだけ。性格・話し方・声をまとめて決めます。</p>
           </button>
           <Link href="/explore" className="block rounded-3xl border border-line p-5">
-            <p className="text-lg font-black text-ink">テンプレートから選ぶ</p>
+            <p className="text-lg font-bold text-ink">テンプレートから選ぶ</p>
             <p className="mt-1 text-xs leading-5 text-sub">Sotto やクリエイターが作った子、公式コラボの子から選びます。</p>
           </Link>
           <button className="block w-full rounded-3xl border border-line p-5 text-left" onClick={() => { setProfile(blank()); setMode("identity"); }}>
-            <p className="text-lg font-black text-ink">ゼロから細かく</p>
+            <p className="text-lg font-bold text-ink">ゼロから細かく</p>
             <p className="mt-1 text-xs leading-5 text-sub">名前、性格、関係、話し方、声を、ひとつずつ決めます。</p>
           </button>
         </div>

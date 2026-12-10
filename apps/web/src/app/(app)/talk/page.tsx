@@ -1,19 +1,25 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { TalkTab } from "@/components/companion";
-import { Avatar, characterImage, useAppState } from "@/components/ui";
+import { characterImage, markTalkSeen, useAppState } from "@/components/ui";
 
 export default function Talk() {
   const { state, active, reload } = useAppState();
+  useEffect(() => {
+    markTalkSeen();
+  }, []);
   if (!state || !active) return <p className="p-6 text-sm text-sub">読み込み中…</p>;
+  const doing = active.state.doing?.what;
   return (
     <div className="flex min-h-[calc(100dvh-64px)] flex-col">
-      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-line bg-white/95 px-5 py-3 backdrop-blur">
-        <Avatar src={characterImage(active.preset)} size={36} />
-        <Link href={`/character/${active.id}`} className="flex-1">
-          <p className="text-base font-bold leading-tight text-ink">{active.name}</p>
-          <p className="text-xs text-sub">{active.state.doing?.what ? `${active.state.doing.what}` : "家でも外でも、会話は1本につながる"}</p>
+      <header className="sticky top-0 z-10 border-b border-line/70 bg-white/85 px-4 pb-2.5 pt-3 backdrop-blur-xl">
+        <Link href={`/character/${active.id}`} className="mx-auto flex w-fit max-w-full flex-col items-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={characterImage(active.preset)} alt="" className="h-10 w-10 rounded-full object-cover" />
+          <span className="mt-1 text-[13px] font-semibold text-ink">{active.name}</span>
+          {doing && <span className="max-w-[280px] truncate text-[11px] text-sub">{doing}</span>}
         </Link>
       </header>
       <div className="flex flex-1 flex-col">
