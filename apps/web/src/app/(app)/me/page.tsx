@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Row, Toggle } from "@/components/companion";
-import { Avatar, Demo, characterImage, useAppState } from "@/components/ui";
+import { Avatar, Demo, useAppState } from "@/components/ui";
 import { api, type Settings } from "@/lib/client";
 
 export default function Me() {
@@ -64,33 +64,6 @@ export default function Me() {
           </div>
           {chevron}
         </Link></div>
-      </section>
-
-      <section>
-        <Head>キャラクター</Head>
-        <div className="ios-group">
-          {state.characters.map((c) => (
-            <div key={c.id} className="flex items-center gap-3 py-2.5">
-              <Link href={`/character/${c.id}`} className="flex flex-1 items-center gap-3">
-                <Avatar src={characterImage(c.preset)} size={44} />
-                <span className="flex-1">
-                  <span className="block text-[15px] text-ink">{c.name}</span>
-                  <span className="block text-xs text-note">話した日 {c.state.talkDays ?? 0}日</span>
-                </span>
-              </Link>
-              {c.id === active.id ? (
-                <span className="text-[13px] font-semibold text-ink">いまの子</span>
-              ) : (
-                <button className="chip !bg-white !py-1.5 text-[13px]" onClick={() => setS({ activeCharacterId: c.id })}>この子にする</button>
-              )}
-            </div>
-          ))}
-          <Link href="/create" className="flex items-center gap-3 py-3.5 text-[15px] font-medium text-ink">
-            <span className="flex h-[44px] w-[44px] items-center justify-center rounded-full bg-white text-xl leading-none">＋</span>
-            新しい子を迎える
-          </Link>
-        </div>
-        <p className="mt-2 px-1 text-xs text-note">切り替えると、本体の話し相手も替わります</p>
       </section>
 
       <section>
