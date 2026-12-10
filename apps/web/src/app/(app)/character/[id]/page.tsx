@@ -4,16 +4,16 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { CharacterStep, STEP_META, type EditorStep } from "@/components/CharacterEditor";
-import { DiaryTab, LifeTab, MemoryTab, STAGES } from "@/components/companion";
+import { MemoryTab, STAGES } from "@/components/companion";
 import { characterImage, useAppState } from "@/components/ui";
 import { api, type Profile } from "@/lib/client";
 
-type View = "life" | "diary" | "memory" | "edit";
+type View = "memory" | "edit";
 
 export default function CharacterPage() {
   const { id } = useParams<{ id: string }>();
   const { state, reload } = useAppState();
-  const [view, setView] = useState<View>("life");
+  const [view, setView] = useState<View>("edit");
   const c = state?.characters.find((x) => x.id === id);
   if (!state) return <p className="p-6 text-sm text-sub">読み込み中…</p>;
   if (!c) return <p className="p-6 text-sm text-sub">見つかりませんでした</p>;
@@ -39,10 +39,8 @@ export default function CharacterPage() {
         <div className="seg">
           {(
             [
-              ["life", "暮らし"],
-              ["diary", "日記"],
-              ["memory", "覚えている"],
               ["edit", "設定"],
+              ["memory", "覚えていること"],
             ] as Array<[View, string]>
           ).map(([k, label]) => (
             <button key={k} data-on={view === k} onClick={() => setView(k)}>{label}</button>
@@ -61,8 +59,6 @@ export default function CharacterPage() {
         )}
       </div>
 
-      {view === "life" && <LifeTab characterId={c.id} onAfter={reload} />}
-      {view === "diary" && <DiaryTab characterId={c.id} />}
       {view === "memory" && <MemoryTab characterId={c.id} />}
       {view === "edit" && <Edit id={c.id} preset={c.preset} profile={c.profile} voices={state.voices} onSaved={reload} />}
     </div>

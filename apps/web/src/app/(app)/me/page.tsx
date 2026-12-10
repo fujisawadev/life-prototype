@@ -28,8 +28,7 @@ export default function Me() {
   return (
     <div className="space-y-10 px-5 pb-12 pt-5">
       <header>
-        <p className="eyebrow">MY PAGE</p>
-        <h1 className="h-display mt-1 text-[28px]">マイページ</h1>
+        <h1 className="text-[30px] font-black tracking-[-0.01em] text-ink">設定</h1>
       </header>
 
       <section>

@@ -38,6 +38,12 @@ const Icon = {
     </>
   ),
   shop: <path d="M5 8h14l-1.2 11.1a1 1 0 0 1-1 .9H7.2a1 1 0 0 1-1-.9zM9 8V6.5a3 3 0 0 1 6 0V8" />,
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" />
+    </>
+  ),
   me: (
     <>
       <circle cx="12" cy="8.5" r="3.5" />
@@ -49,24 +55,71 @@ const Icon = {
 const TABS: Array<[string, string, keyof typeof Icon]> = [
   ["/home", "ホーム", "home"],
   ["/talk", "話す", "talk"],
-  ["/explore", "さがす", "explore"],
   ["/shop", "ショップ", "shop"],
-  ["/me", "マイページ", "me"],
+  ["/me", "設定", "settings"],
 ];
+
+/** 話すタブの未読：キャラからの話しかけのうち、最後に話すタブを開いた時刻より新しいもの */
+const TALK_SEEN_KEY = "sotto.talkSeenAt";
+export function markTalkSeen() {
+  try {
+    localStorage.setItem(TALK_SEEN_KEY, new Date().toISOString());
+  } catch {
+    /* noop */
+  }
+}
+function useTalkUnread(onTalk: boolean) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (onTalk) {
+      markTalkSeen();
+      setN(0);
+      return;
+    }
+    let stop = false;
+    const check = async () => {
+      try {
+        const r = await api<{ messages: Array<{ role: string; source: string; created_at: string }> }>("/api/thread");
+        const seen = Date.parse(localStorage.getItem(TALK_SEEN_KEY) ?? "") || 0;
+        const unread = r.messages.filter((m) => m.role === "assistant" && m.source === "haru" && Date.parse(m.created_at) > seen).length;
+        if (!stop) setN(unread);
+      } catch {
+        /* noop */
+      }
+    };
+    void check();
+    const t = setInterval(check, 30000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [onTalk]);
+  return n;
+}
 
 export function AppNav() {
   const path = usePathname();
+  const unread = useTalkUnread(path.startsWith("/talk"));
   return (
-    <nav className="sticky bottom-0 z-20 border-t border-line bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
-      <div className="mx-auto grid max-w-md grid-cols-5">
+    <nav className="sticky bottom-0 z-20 border-t border-black/5 bg-white/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl backdrop-saturate-150">
+      <div className="mx-auto grid max-w-md grid-cols-4">
         {TABS.map(([href, label, icon]) => {
-          const on = path === href || path.startsWith(`${href}/`) || (href === "/home" && path.startsWith("/character"));
+          const on =
+            path === href ||
+            path.startsWith(`${href}/`) ||
+            (href === "/home" && (path.startsWith("/character") || path.startsWith("/life"))) ||
+            (href === "/shop" && path.startsWith("/explore"));
           return (
-            <Link key={href} href={href} className={`flex flex-col items-center gap-1 py-2.5 text-[10px] ${on ? "font-bold text-ink" : "text-note"}`}>
-              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={on ? 2 : 1.6} strokeLinecap="round" strokeLinejoin="round">
+            <Link key={href} href={href} className={`relative flex flex-col items-center gap-[3px] pb-2 pt-2.5 text-[10px] ${on ? "font-semibold text-ink" : "font-medium text-note"}`}>
+              <svg viewBox="0 0 24 24" className="h-[26px] w-[26px]" fill={on && icon === "home" ? "currentColor" : "none"} stroke="currentColor" strokeWidth={on ? 2 : 1.7} strokeLinecap="round" strokeLinejoin="round">
                 {Icon[icon]}
               </svg>
               {label}
+              {href === "/talk" && unread > 0 && (
+                <span className="absolute left-1/2 top-1 ml-[7px] flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-white bg-[#FF3B30] px-1 text-[10px] font-bold text-white">
+                  {unread > 9 ? "9+" : unread}
+                </span>
+              )}
             </Link>
           );
         })}

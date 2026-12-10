@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Explore from "../explore/page";
 import { Demo, SectionTitle, Sheet } from "@/components/ui";
 import { PRODUCTS, yen, type Product } from "@/lib/catalog";
 
@@ -10,16 +11,13 @@ const PLACES: Array<{ style: Product["style"]; title: string; who: string }> = [
   { style: "抱く", title: "抱く", who: "いつも抱いているぬいぐるみ" },
 ];
 
-export default function Shop() {
+function HardwareShop() {
   const [open, setOpen] = useState<Product>();
   const [added, setAdded] = useState(false);
   const main = PRODUCTS.filter((p) => p.kind !== "accessory");
   return (
     <div className="pb-10">
-      <header className="px-5 pb-2 pt-5">
-        <div className="flex items-center gap-2"><p className="eyebrow">SHOP</p><Demo>見本・価格は仮</Demo></div>
-        <h1 className="h-display mt-1 text-[28px]">好きな子の、そばに。</h1>
-      </header>
+      <div className="px-5 pt-1"><Demo>見本・価格は仮</Demo></div>
 
       <section className="px-5 pt-3">
         <div className="tile">
@@ -97,6 +95,23 @@ export default function Shop() {
           </>
         )}
       </Sheet>
+    </div>
+  );
+}
+
+/** ショップ：いま選んでいる子（本体）に入れるキャラクターと、ハード */
+export default function Shop() {
+  const [view, setView] = useState<"character" | "hardware">("character");
+  return (
+    <div>
+      <header className="px-5 pb-1 pt-6">
+        <h1 className="text-[30px] font-black tracking-[-0.01em] text-ink">ショップ</h1>
+        <div className="seg mt-3">
+          <button data-on={view === "character"} onClick={() => setView("character")}>キャラクター</button>
+          <button data-on={view === "hardware"} onClick={() => setView("hardware")}>ハード</button>
+        </div>
+      </header>
+      {view === "character" ? <Explore /> : <HardwareShop />}
     </div>
   );
 }
