@@ -15,7 +15,7 @@ type LifeLite = {
 };
 
 /** その子が「やったこと」として見せる記録の種類 */
-const DID = ["search", "note", "thought", "action", "rest", "talk_out", "request_done", "talk"];
+const DID = ["search", "note", "action", "rest", "talk_out", "request_done", "talk"];
 
 /** 気分の色：気分のよさ（valence）と高ぶり（arousal）から、点の色を決める */
 function moodColor(mind?: Inner["mind"], energy?: number): string {
@@ -40,9 +40,11 @@ export default function Home() {
   const { state, active, reload } = useAppState();
   const [life, setLife] = useState<LifeLite>();
   const [pick, setPick] = useState(false);
+  const [diary, setDiary] = useState<{ id: number; text: string; created_at: string }>();
   useEffect(() => {
     if (!active) return;
     void api<LifeLite>(`/api/life?characterId=${active.id}`).then(setLife);
+    void api<{ diary: Array<{ id: number; text: string; created_at: string }> }>(`/api/memories?characterId=${active.id}`).then((r) => setDiary(r.diary[0]));
   }, [active]);
 
   if (!state || !active) return <p className="p-6 text-sm text-sub">読み込み中…</p>;
@@ -54,7 +56,7 @@ export default function Home() {
   const today = (life?.events ?? [])
     .filter((e) => DID.includes(e.kind) && isToday(e.world_time))
     .filter((e) => (seen.has(e.text) ? false : (seen.add(e.text), true)))
-    .slice(0, 4);
+    .slice(0, 8);
   const doing = life?.state.doing?.what ?? active.state.doing?.what;
 
   return (
@@ -142,10 +144,7 @@ export default function Home() {
       {/* 今日やったこと */}
       <div className="mx-4 mt-8 flex items-baseline justify-between">
         <h2 className="text-[20px] font-bold tracking-[-0.01em] text-ink">今日やったこと</h2>
-        <Link href="/life" className="flex items-center gap-0.5 py-2 text-sm font-semibold text-ink">
-          すべて見る
-          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
-        </Link>
+
       </div>
       {today.length > 0 ? (
         <div className="relative mx-4 mt-2">
@@ -162,6 +161,23 @@ export default function Home() {
         </div>
       ) : (
         <p className="mx-4 mt-3 text-sm text-sub">今日はまだ、のんびりしているみたい。</p>
+      )}
+
+      {/* いちばん新しい日記（その子の暮らしへの入口） */}
+      <div className="mx-4 mt-8 flex items-baseline justify-between">
+        <h2 className="text-[20px] font-bold tracking-[-0.01em] text-ink">日記</h2>
+        <Link href="/life" className="flex items-center gap-0.5 py-2 text-sm font-semibold text-ink">
+          すべて見る
+          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+        </Link>
+      </div>
+      {diary ? (
+        <Link href="/life" className="card mx-4 mt-2 block">
+          <p className="text-[13px] font-semibold text-sub">{new Date(diary.created_at).toLocaleDateString("ja-JP", { month: "long", day: "numeric", weekday: "short" })}</p>
+          <p className="mt-2 line-clamp-4 text-[15px] leading-[1.8] text-ink">{diary.text}</p>
+        </Link>
+      ) : (
+        <p className="mx-4 mt-2 text-sm text-sub">話した日の終わりに、{active.name}が日記を書きます。</p>
       )}
 
       {/* 子の切り替え */}

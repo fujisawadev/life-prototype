@@ -7,11 +7,11 @@ import { characterImage } from "@/components/ui";
 import { api, voiceWsUrl, type AppState, type Profile, type Settings } from "@/lib/client";
 import { useTalk } from "@/lib/useTalk";
 
-type Mem = { id: number; kind: string; text: string; created_at: string };
+export type Mem = { id: number; kind: string; text: string; created_at: string };
 export const STAGES = ["出会ったばかり", "知り合い", "なじんできた", "仲良し", "相棒"];
 
 /** 日付の見出し：今日／昨日／12月8日（月） */
-function dayLabel(iso: string): string {
+export function dayLabel(iso: string): string {
   const d = new Date(iso);
   const t = new Date();
   const y = new Date(t.getTime() - 86400000);
@@ -344,13 +344,13 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 type ThreadMsg = { id: number; session_id: number; role: string; text: string; created_at: string; source: string };
 type LifeEv = { id: number; world_time: string; kind: string; text: string };
-type NoteRow = { id: number; kind: string; title: string; body: string; updated_at: string };
+export type NoteRow = { id: number; kind: string; title: string; body: string; updated_at: string };
 type InnerV = {
   body: { energy: number; curiosity: number; social: number };
   mind: { valence: number; arousal: number; label: string; why: string };
   relation?: { trust: number; closeness: number; comfort: number };
 };
-type LifeView = {
+export type LifeView = {
   world: { name: string; location: string; nowLabel: string; season: string; weather: string } | null;
   soul?: { being: string; drives: string[]; norms: string[] };
   state: { mood?: { label: string; why: string } | null; doing?: { what: string } | null; heartbeatAt?: string; inner?: InnerV };
@@ -373,7 +373,7 @@ const KIND: Record<string, string> = {
   request: "頼まれた",
   request_done: "頼まれごと",
 };
-const NOTE_KIND: Record<string, string> = { note: "ノート", project: "やりかけ", collection: "コレクション" };
+export const NOTE_KIND: Record<string, string> = { note: "ノート", project: "やりかけ", collection: "コレクション" };
 const jstParts = (iso: string) => {
   const j = new Date(Date.parse(iso) + 9 * 3600 * 1000).toISOString();
   return { date: j.slice(0, 10), hm: j.slice(11, 16) };
@@ -509,7 +509,7 @@ export function LifeTab({ characterId, onAfter }: { characterId: string; onAfter
       </Block>
 
       {/* 試作で確かめるための表示 */}
-      <Block title="試作用" sub="話していない間も、30分ごとに目を覚まして、自分で過ごし方を決めています">
+      <Block title="操作" sub="話していない間も、30分ごとに目を覚まして、自分で過ごし方を決めています">
         <div className="ios-group">
           <div className="flex items-center justify-between gap-3 py-3">
             <div>

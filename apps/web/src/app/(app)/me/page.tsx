@@ -155,6 +155,10 @@ export default function Me() {
               <option value="claude-sonnet-5-5">Sonnet 5.5</option>
             </select>
           </Row>
+          <Link href="/life/inside" className="flex items-center justify-between py-3.5 text-[15px] text-ink">
+            {active.name}の頭の中（話したいこと・記録・内側の状態）
+            {chevron}
+          </Link>
           <Link href="/me/logs" className="flex items-center justify-between py-3.5 text-[15px] text-ink">
             返事の速さと費用の記録
             {chevron}
