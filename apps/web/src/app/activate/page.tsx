@@ -61,20 +61,19 @@ export default function Activate() {
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-6 py-8">
       <div className="mb-6 flex items-center justify-between">
         <span className="font-mont text-base font-bold tracking-[0.2em] text-ink">SOTTO</span>
-        <Link href="/home" className="text-xs text-sub underline">本体なしで試す</Link>
+        <Link href="/home" className="text-[13px] font-semibold text-ink">本体なしで試す</Link>
       </div>
-      <p className="label">ACTIVATE</p>
-      <h1 className="mt-2 text-2xl font-bold text-ink">{step < 4 ? `Sotto と${name}をつなぐ` : "つながりました"}</h1>
+      <h1 className="text-[32px] font-bold leading-tight tracking-[-0.02em] text-ink">{step < 4 ? `Sotto と${name}をつなぐ` : "つながりました"}</h1>
 
       {step < 4 && (
         <>
           <div className="mt-6 flex gap-2">
             {steps.map((s, i) => (
-              <div key={s.title} className={`h-1 flex-1 rounded ${i <= step ? "bg-ink" : "bg-line"}`} />
+              <div key={s.title} className={`h-1 flex-1 rounded-full ${i <= step ? "bg-ink" : "bg-paper2"}`} />
             ))}
           </div>
-          <p className="mt-6 font-mont text-xs font-bold text-accent">STEP {step + 1}</p>
-          <h2 className="text-xl font-bold text-ink">{steps[step].title}</h2>
+          <p className="mt-6 text-[13px] font-medium text-sub">ステップ {step + 1} / {steps.length}</p>
+          <h2 className="mt-1 text-[22px] font-bold tracking-[-0.01em] text-ink">{steps[step].title}</h2>
 
           {step <= 1 && (
             <>
@@ -92,10 +91,10 @@ export default function Activate() {
                 <li><b className="text-ink">「カスタムOTA URL」</b>に下のアドレスを貼り、<b className="text-ink">「保存」</b>を押します。</li>
                 <li>上のタブの<b className="text-ink">「Wi-Fi設定」</b>に戻り、家の Wi-Fi（<b className="text-ink">2.4GHz</b>）を選んで接続します。</li>
               </ol>
-              <p className="rounded-xl bg-wash px-3 py-2 text-xs text-ink">アドレスの保存は、Wi-Fi の接続より先に。接続するとすぐ再起動します。</p>
+              <p className="rounded-2xl bg-paper2 px-4 py-3 text-xs leading-5 text-ink">アドレスの保存は、Wi-Fi の接続より先に。接続するとすぐ再起動します。</p>
               <div className="card flex items-center gap-2 !p-3">
                 <code className="flex-1 break-all text-xs text-ink">{ota}</code>
-                <button className="chip !py-1 text-xs" onClick={async () => { await navigator.clipboard.writeText(ota); setCopied(true); }}>{copied ? "コピー済み" : "コピー"}</button>
+                <button className="chip !bg-white !py-1 text-xs" onClick={async () => { await navigator.clipboard.writeText(ota); setCopied(true); }}>{copied ? "コピー済み" : "コピー"}</button>
               </div>
               <p className="text-xs text-note">試作では、本体のファーム（小智 AI）の設定画面を使います。製品版では、このアプリから直接つなぎます。</p>
             </div>
@@ -105,7 +104,7 @@ export default function Activate() {
             <div className="mt-3">
               <p className="text-sm leading-7">{steps[3].body}</p>
               <input className="field mt-5 text-center font-mont text-3xl tracking-[0.4em]" inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="000000" />
-              {msg && <p className="mt-3 text-sm text-red-700">{msg}</p>}
+              {msg && <p className="mt-3 text-sm text-[#FF3B30]">{msg}</p>}
             </div>
           )}
 

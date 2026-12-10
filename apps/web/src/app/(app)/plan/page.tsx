@@ -16,13 +16,13 @@ export default function Plan() {
   return (
     <div className="pb-12">
       <TopBar back="/me" right={<Demo>見本・価格は仮</Demo>} />
-      <div className="px-5">
+      <div className="px-4">
         <h1 className="h-display text-[28px]">その子と、長く一緒に</h1>
         <p className="mt-2 text-sm leading-7 text-sub">話すだけなら無料。Sotto Plus で、その子があなたと同じ毎日を生きはじめます。</p>
 
         <div className="mt-6 space-y-4">
           {PLANS.map((p) => (
-            <div key={p.id} className={`rounded-3xl p-6 ${p.highlight ? "bg-ink text-paper" : "border border-line"}`}>
+            <div key={p.id} className={`rounded-[22px] p-6 ${p.highlight ? "bg-ink text-white" : "bg-paper2"}`}>
               <p className={`text-xs font-bold ${p.highlight ? "opacity-70" : "text-accent"}`}>{p.lead}</p>
               <div className="mt-1 flex items-baseline justify-between">
                 <p className="text-xl font-bold">{p.name}</p>
@@ -33,15 +33,15 @@ export default function Plan() {
                   <li key={i} className="flex gap-2"><span className={p.highlight ? "text-accent3" : "text-accent"}>✓</span><span>{i}</span></li>
                 ))}
               </ul>
-              {p.highlight && <button className="mt-6 w-full rounded-full bg-paper py-3 text-sm font-bold text-ink" onClick={() => setSheet(true)}>Plus をはじめる</button>}
+              {p.highlight && <button className="mt-6 w-full rounded-full bg-white py-3 text-sm font-bold text-ink" onClick={() => setSheet(true)}>Plus をはじめる</button>}
             </div>
           ))}
         </div>
 
-        <h2 className="mt-10 text-lg font-bold text-ink">ひとつずつ選べるもの</h2>
-        <div className="mt-3 divide-y divide-line rounded-2xl border border-line">
+        <h2 className="mt-10 text-[20px] font-bold tracking-[-0.01em] text-ink">ひとつずつ選べるもの</h2>
+        <div className="mt-3 ios-group">
           {OTHERS.map((o) => (
-            <div key={o.t} className="px-4 py-3">
+            <div key={o.t} className="py-3">
               <div className="flex items-baseline justify-between gap-3">
                 <p className="text-sm font-bold text-ink">{o.t}</p>
                 <p className="shrink-0 text-xs text-ink">{o.p}</p>

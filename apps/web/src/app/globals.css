@@ -197,3 +197,10 @@ body {
 .no-scrollbar {
   scrollbar-width: none;
 }
+/* グレーの面の中では、入力欄とチップを白にして見分けられるように */
+.ios-group .field,
+.card .field,
+.ios-group .chip:not([data-on="true"]),
+.card .chip:not([data-on="true"]) {
+  background: #fff;
+}

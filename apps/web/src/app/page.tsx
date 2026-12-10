@@ -47,7 +47,7 @@ export default function Landing() {
   const accessories = PRODUCTS.filter((p) => p.kind === "accessory");
   return (
     <div className="flex flex-col bg-white">
-      <header className="sticky top-0 z-30 border-b border-line/60 bg-white/85 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-line/60 bg-white/85 backdrop-blur-xl">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3">
           <Link href="/" className="font-mont text-lg font-bold tracking-[0.2em] text-ink">
             SOTTO<span className="ml-1 align-top text-[10px] font-bold tracking-normal text-note">仮</span>
@@ -68,7 +68,7 @@ export default function Landing() {
       {/* ヒーロー */}
       <section className="relative">
         <img src="/img/hero.jpg" alt="夕暮れの窓辺に、うさぎのぬいぐるみと Sotto" className="h-[78dvh] min-h-[520px] max-h-[860px] w-full object-cover object-[35%_72%]" />
-        <div className="absolute inset-0 bg-gradient-to-t from-ink/70 via-ink/10 to-transparent" />
+        <div className="absolute inset-0 bg-[linear-gradient(0deg,rgba(0,0,0,0.6)_0%,rgba(0,0,0,0.12)_45%,rgba(0,0,0,0)_100%)]" />
         <div className="absolute inset-x-0 bottom-0 mx-auto max-w-6xl px-5 pb-14 text-white">
           <p className="text-sm font-bold opacity-80">Sotto（仮）・試作</p>
           <h1 className="mt-3 text-[44px] font-bold leading-[1.1] tracking-tight md:text-[72px]">好きな子が、<br />話しはじめる。</h1>
@@ -83,22 +83,21 @@ export default function Landing() {
       {/* 製品 */}
       <section className="mx-auto grid max-w-6xl gap-10 px-5 py-20 md:grid-cols-2 md:items-center">
         <div>
-          <p className="eyebrow">WHAT IS SOTTO</p>
-          <h2 className="h-display mt-3 text-3xl md:text-5xl">手のひらの、<br />話し相手の芯。</h2>
+          <h2 className="h-display text-3xl md:text-5xl">手のひらの、<br />話し相手の芯。</h2>
           <p className="mt-6 text-[16px] leading-8 text-body">Sotto には、マイク、スピーカー、通信が入っています。好きな子のそばに置けば、その子が声で話す相手になります。見た目と人格は、あなたが選びます。</p>
           <p className="mt-4 text-sm text-sub">sotto はイタリア語で「そっと」。名前はまだ仮です。</p>
         </div>
-        <img src="/img/product.jpg" alt="" className="aspect-[4/5] w-full rounded-3xl object-cover" />
+        <img src="/img/product.jpg" alt="" className="aspect-[4/5] w-full rounded-[28px] object-cover" />
       </section>
 
       {/* 特長 */}
-      <section id="how" className="bg-paper py-20">
+      <section id="how" className="bg-paper2 py-20">
         <div className="mx-auto max-w-6xl px-5">
           <h2 className="h-display text-3xl md:text-5xl">好きな子のまま。<br className="md:hidden" />あなた好みに。<br />その子にも、毎日がある。</h2>
           <div className="mt-12 grid gap-8 md:grid-cols-3">
             {features.map((f) => (
               <div key={f.t}>
-                <img src={f.img} alt="" className="aspect-[4/3] w-full rounded-3xl object-cover" />
+                <img src={f.img} alt="" className="aspect-[4/3] w-full rounded-[28px] object-cover" />
                 <h3 className="mt-5 text-xl font-bold text-ink">{f.t}</h3>
                 <p className="mt-2 text-[15px] leading-7 text-body">{f.b}</p>
               </div>
@@ -108,11 +107,10 @@ export default function Landing() {
       </section>
 
       {/* 暮らし */}
-      <section className="bg-ink py-20 text-paper">
+      <section className="bg-ink py-20 text-white">
         <div className="mx-auto grid max-w-6xl gap-12 px-5 md:grid-cols-2">
           <div>
-            <p className="text-xs font-bold tracking-[0.15em] opacity-60">ITS OWN DAY</p>
-            <h2 className="mt-3 text-3xl font-bold leading-tight md:text-5xl">あなたがいない間も、<br />その子は過ごしている。</h2>
+            <h2 className=" text-3xl font-bold leading-tight md:text-5xl">あなたがいない間も、<br />その子は過ごしている。</h2>
             <p className="mt-6 text-[15px] leading-8 opacity-80">30分ごとに目を覚まし、本物の時刻と天気を見て、自分ですることを選びます。話しかけると、していたことの途中として出てきます。外にいるときは、話しかけがアプリに届きます。</p>
           </div>
           <div className="space-y-4">
@@ -136,7 +134,7 @@ export default function Landing() {
           <h2 className="h-display text-3xl md:text-5xl">どんな子と話したい？</h2>
           <div className="mt-10 grid gap-4 md:grid-cols-3">
             {ways.map((w, i) => (
-              <div key={w.t} className={`rounded-3xl p-7 ${i === 0 ? "bg-ink text-paper" : "bg-paper"}`}>
+              <div key={w.t} className={`rounded-[28px] p-7 ${i === 0 ? "bg-ink text-white" : "bg-paper2"}`}>
                 <p className={`font-mont text-sm font-bold ${i === 0 ? "opacity-60" : "text-accent"}`}>0{i + 1}</p>
                 <p className="mt-2 text-xl font-bold">{w.t}</p>
                 <p className={`mt-2 text-sm leading-7 ${i === 0 ? "opacity-80" : "text-body"}`}>{w.b}</p>
@@ -147,7 +145,7 @@ export default function Landing() {
         <div className="no-scrollbar mx-auto mt-10 flex max-w-6xl gap-5 overflow-x-auto px-5">
           {TEMPLATES.map((t) => (
             <Link key={t.id} href={`/explore/${t.id}`} className="w-56 shrink-0">
-              <img src={t.image} alt="" className="aspect-square w-56 rounded-3xl object-cover" />
+              <img src={t.image} alt="" className="aspect-square w-56 rounded-[28px] object-cover" />
               <p className="mt-3 font-bold text-ink">{t.name}{t.category === "official" && <span className="ml-2 rounded-full bg-ink px-2 py-0.5 align-middle text-[10px] text-paper">公式</span>}</p>
               <p className="text-sm text-sub">{t.tagline}</p>
             </Link>
@@ -156,14 +154,14 @@ export default function Landing() {
       </section>
 
       {/* 利用シーン */}
-      <section className="bg-paper py-20">
+      <section className="bg-paper2 py-20">
         <div className="mx-auto max-w-6xl px-5">
           <h2 className="h-display text-3xl md:text-5xl">朝も、外にいる日も、寝る前も。</h2>
           <p className="mt-4 text-[15px] text-body">家では Sotto の声で、外ではアプリで。会話は1本につながっています。</p>
           <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
             {scenes.map((s) => (
               <div key={s.time}>
-                <img src={s.img} alt="" className="aspect-[4/5] w-full rounded-3xl object-cover" />
+                <img src={s.img} alt="" className="aspect-[4/5] w-full rounded-[28px] object-cover" />
                 <p className="mt-4 text-xs font-bold text-accent">{s.time}</p>
                 <p className="mt-1 text-[15px] leading-7 text-ink">{s.line}</p>
               </div>
@@ -179,8 +177,8 @@ export default function Landing() {
           <p className="mt-4 max-w-2xl text-[15px] leading-8 text-body">Sotto はそばに置くだけで話せます。アクセサリは、その子のいる場所に合わせて選ぶもの。置く、掛ける、抱く。</p>
           <div className="mt-10 grid gap-6 md:grid-cols-3">
             {accessories.map((p) => (
-              <div key={p.id} className="rounded-3xl bg-paper p-5">
-                <img src={p.image} alt="" className="aspect-square w-full rounded-2xl object-cover" />
+              <div key={p.id} className="rounded-[28px] bg-paper2 p-5">
+                <img src={p.image} alt="" className="aspect-square w-full rounded-[20px] bg-white object-cover" />
                 <p className="mt-4 text-xs font-bold text-accent">{p.style}</p>
                 <p className="mt-1 text-lg font-bold text-ink">{p.name}</p>
                 <p className="mt-1 text-sm leading-6 text-sub">{p.lead}</p>
@@ -191,22 +189,22 @@ export default function Landing() {
       </section>
 
       {/* 料金 */}
-      <section id="price" className="bg-paper py-20">
+      <section id="price" className="bg-paper2 py-20">
         <div className="mx-auto max-w-6xl px-5">
           <h2 className="h-display text-3xl md:text-5xl">料金</h2>
           <p className="mt-3 text-sm text-sub">すべて仮の価格です。</p>
           <div className="mt-10 grid gap-4 md:grid-cols-3">
-            <div className="rounded-3xl bg-white p-7">
+            <div className="rounded-[28px] bg-white p-7">
               <p className="text-sm font-bold text-accent">本体</p>
               <p className="mt-2 text-2xl font-bold text-ink">{yen(PRODUCTS[0].price)}〜</p>
               <p className="mt-2 text-sm leading-7 text-body">スターターセット。Sotto 単体は {yen(PRODUCTS[1].price)}。アプリだけなら0円ではじめられます。</p>
             </div>
-            <div className="rounded-3xl bg-ink p-7 text-paper">
+            <div className="rounded-[28px] bg-ink p-7 text-white">
               <p className="text-sm font-bold opacity-70">Sotto Plus</p>
               <p className="mt-2 text-2xl font-bold">月680円</p>
               <p className="mt-2 text-sm leading-7 opacity-80">その子の暮らし、向こうからの話しかけと頼まれごと、ずっと覚えている記憶、3人までのキャラクター。</p>
             </div>
-            <div className="rounded-3xl bg-white p-7">
+            <div className="rounded-[28px] bg-white p-7">
               <p className="text-sm font-bold text-accent">ひとつずつ</p>
               <p className="mt-2 text-2xl font-bold text-ink">好きなだけ</p>
               <p className="mt-2 text-sm leading-7 text-body">公式コラボのキャラクター、声優さんの公式ボイス、クリエイターのテンプレート、アクセサリ。</p>
@@ -231,7 +229,7 @@ export default function Landing() {
       </section>
 
       {/* FAQ */}
-      <section className="bg-paper py-20">
+      <section className="bg-paper2 py-20">
         <div className="mx-auto max-w-3xl px-5">
           <h2 className="h-display text-3xl">よくある質問</h2>
           <div className="mt-8 divide-y divide-line">
@@ -251,7 +249,7 @@ export default function Landing() {
       {/* 最後 */}
       <section className="relative">
         <img src="/img/talk.jpg" alt="" className="h-[60dvh] min-h-[420px] w-full object-cover" />
-        <div className="absolute inset-0 bg-ink/45" />
+        <div className="absolute inset-0 bg-black/45" />
         <div className="absolute inset-0 flex flex-col items-center justify-center px-5 text-center text-white">
           <h2 className="text-3xl font-bold md:text-5xl">あなたの好きな子と、話してみる。</h2>
           <div className="mt-8 flex flex-wrap justify-center gap-3">

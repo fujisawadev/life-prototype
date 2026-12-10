@@ -55,8 +55,17 @@ export function TalkTab(props: { state: AppState; characterId: string; onAfter: 
     return () => clearInterval(t);
   }, [loadThread]);
   const past = thread.filter((m) => m.session_id !== talk.sessionId);
+  // 開いたときは最初から一番下（最新）を見せる。新しい発言が来たときだけ、なめらかに下へ
+  const placed = useRef(false);
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: "smooth" });
+    if (!bottom.current) return;
+    if (!placed.current) {
+      if (past.length === 0 && talk.lines.length === 0) return;
+      placed.current = true;
+      bottom.current.scrollIntoView({ behavior: "instant", block: "end" });
+      return;
+    }
+    bottom.current.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [talk.lines, talk.partial, past.length]);
 
   const statusLabel: Record<string, string> = {
@@ -259,104 +268,6 @@ export function MemoryTab({ characterId }: { characterId: string }) {
   );
 }
 
-export function SettingsTab({ state, onChange }: { state: AppState; onChange: () => void }) {
-  const active = state.characters.find((c) => c.id === state.settings.activeCharacterId) ?? state.characters[0];
-  const [profile, setProfile] = useState<Profile>(active.profile);
-  const [open, setOpen] = useState<EditorStep | null>(null);
-  const [saved, setSaved] = useState(false);
-  useEffect(() => {
-    setProfile(active.profile);
-  }, [active.id, active.profile]);
-
-  const setS = async (patch: Partial<Settings>) => {
-    await api("/api/settings", { method: "PUT", json: patch });
-    onChange();
-  };
-  const saveProfile = async () => {
-    await api("/api/characters", { method: "POST", json: { id: active.id, preset: active.preset, profile } });
-    setSaved(true);
-    setTimeout(() => setSaved(false), 1500);
-    onChange();
-  };
-
-  return (
-    <div className="space-y-8 px-5 py-5">
-      <section>
-        <p className="label mb-3">CHARACTER</p>
-        <div className="flex flex-wrap gap-2">
-          {state.characters.map((c) => (
-            <button key={c.id} className="chip" data-on={c.id === active.id} onClick={() => setS({ activeCharacterId: c.id })}>{c.name}</button>
-          ))}
-          <Link href="/onboarding" className="chip">＋ 新しい子</Link>
-        </div>
-      </section>
-
-      <section>
-        <p className="mb-2 text-sm font-bold text-ink">{active.name}の設定</p>
-        <div className="divide-y divide-line rounded-2xl border border-line bg-white">
-          {(Object.keys(STEP_META) as EditorStep[]).map((s) => (
-            <div key={s}>
-              <button className="flex w-full items-center justify-between px-4 py-3 text-left text-sm" onClick={() => setOpen(open === s ? null : s)}>
-                <span className="font-bold text-ink">{STEP_META[s].label.replace(/^\d+ /, "")}</span>
-                <span className="text-note">{open === s ? "－" : "＋"}</span>
-              </button>
-              {open === s && (
-                <div className="px-4 pb-5">
-                  <CharacterStep step={s} profile={profile} voices={state.voices} onChange={setProfile} />
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-        <button className="btn mt-3 w-full" onClick={saveProfile}>{saved ? "保存しました" : "保存する"}</button>
-      </section>
-
-      <section className="space-y-4">
-        <p className="label">CONVERSATION</p>
-        <Row label="会話のモデル" hint="Haiku は速くて安い。Sonnet と比べられます">
-          <select className="field !w-auto !py-2 text-sm" value={state.settings.model} onChange={(e) => setS({ model: e.target.value as Settings["model"] })}>
-            <option value="claude-haiku-5-5">Claude Haiku 5.5</option>
-            <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
-          </select>
-        </Row>
-        <Row label="名前を呼ぶ頻度" hint="試作で確かめる問いのひとつ">
-          <select className="field !w-auto !py-2 text-sm" value={state.settings.nameCall} onChange={(e) => setS({ nameCall: e.target.value as Settings["nameCall"] })}>
-            <option value="often">よく呼ぶ</option>
-            <option value="sometimes">ときどき</option>
-            <option value="rarely">めったに呼ばない</option>
-          </select>
-        </Row>
-        <Toggle label="向こうから話しかける" hint="つないだとき、前回の続きから話しかけてくる" on={state.settings.openingFromMemory} onChange={(v) => setS({ openingFromMemory: v })} />
-        <Toggle label="セーフティーモード" hint="子どもが使うとき用。話さない話題を決め、引き止めない" on={state.settings.safetyMode} onChange={(v) => setS({ safetyMode: v })} />
-      </section>
-
-      <section className="space-y-3">
-        <p className="label">DEVICES</p>
-        {state.devices.filter((d) => d.activated_at).length === 0 && (
-          <Link href="/activate" className="card block text-sm text-ink">Sotto をつなぐ →</Link>
-        )}
-        {state.devices
-          .filter((d) => d.activated_at)
-          .map((d) => (
-            <div key={d.id} className="card !py-3 text-sm">
-              <p className="font-mont text-xs text-accent">{d.id}</p>
-              <div className="mt-2 flex items-center justify-between">
-                <span className="text-ink">話し相手</span>
-                <select className="field !w-auto !py-1.5 text-sm" value={d.character_id ?? ""} onChange={async (e) => { await api("/api/activate", { method: "PUT", json: { deviceId: d.id, characterId: e.target.value } }); onChange(); }}>
-                  {state.characters.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </select>
-              </div>
-              <p className="mt-1 text-xs text-note">最後に話した：{d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("ja-JP") : "まだ"}</p>
-            </div>
-          ))}
-        <Link href="/activate" className="text-xs text-sub underline">別の Sotto を追加する</Link>
-      </section>
-    </div>
-  );
-}
-
 export function Row(props: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="flex min-h-[52px] items-center justify-between gap-4 py-3">
@@ -399,8 +310,7 @@ export function LogsTab() {
     return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null;
   };
   return (
-    <div className="space-y-5 px-5 py-5">
-      <p className="label">LOGS</p>
+    <div className="space-y-5 px-4 py-4">
       <div className="grid grid-cols-2 gap-3">
         <Stat label="返事の数" value={`${data.totals.turns}`} />
         <Stat label="会話モデルの費用（累計）" value={`$${Number(data.totals.cost).toFixed(4)}`} />
@@ -410,7 +320,7 @@ export function LogsTab() {
       <p className="text-xs text-note">人どうしの返事の間は0.2〜0.5秒。0.6秒未満なら「すぐ」と感じる目安。聞き取りの確定時間は別に足されます。</p>
       <div className="space-y-2">
         {data.turns.map((t) => (
-          <div key={t.id} className="border-b border-line py-2 text-sm">
+          <div key={t.id} className="border-b border-line py-2.5 text-sm">
             <p className="text-xs text-note">
               {t.role === "user" ? "あなた" : "相手"}・{t.source}・{new Date(t.created_at).toLocaleTimeString("ja-JP")}
               {t.metrics && ` ・${t.metrics.model}・文 ${t.metrics.firstSentenceMs}ms${t.metrics.ttsFirstAudioMs !== undefined ? `・音 ${t.metrics.ttsFirstAudioMs}ms` : ""}・$${Number(t.metrics.costUsd).toFixed(5)}`}
@@ -425,9 +335,9 @@ export function LogsTab() {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="card !p-3">
-      <p className="text-[11px] text-sub">{label}</p>
-      <p className="mt-1 font-mont text-xl font-bold text-ink">{value}</p>
+    <div className="card !p-4">
+      <p className="text-xs text-sub">{label}</p>
+      <p className="mt-1 font-mont text-[22px] font-semibold tracking-[-0.02em] text-ink tabular-nums">{value}</p>
     </div>
   );
 }

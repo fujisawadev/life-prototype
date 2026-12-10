@@ -44,7 +44,7 @@ function Scale(props: { label: string; left: string; right: string; value: numbe
 function Field(props: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-sm font-bold text-ink">{props.label}</span>
+      <span className="mb-1.5 block px-1 text-[13px] font-semibold text-sub">{props.label}</span>
       {props.children}
       {props.hint && <span className="mt-1 block text-xs text-note">{props.hint}</span>}
     </label>

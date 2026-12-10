@@ -9,7 +9,7 @@ export function TemplateCard({ t, wide }: { t: Template; wide?: boolean }) {
     <Link href={`/explore/${t.id}`} className={`block ${wide ? "w-44 shrink-0" : ""}`}>
       <div className="relative">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={t.image} alt="" className="aspect-square w-full rounded-2xl object-cover" />
+        <img src={t.image} alt="" className="aspect-square w-full rounded-[20px] bg-paper2 object-cover" />
         {t.category === "official" && <span className="absolute left-2 top-2 rounded-full bg-white/95 px-2 py-0.5 text-[10px] font-bold text-ink">公式</span>}
         {t.demo && <span className="absolute right-2 top-2"><Demo /></span>}
       </div>

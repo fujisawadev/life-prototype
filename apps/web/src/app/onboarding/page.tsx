@@ -29,11 +29,11 @@ export default function Onboarding() {
 
       {stage === "you" && (
         <section className="flex flex-1 flex-col">
-          <h1 className="h-display text-[28px]">はじめまして</h1>
-          <p className="mt-2 text-sm text-sub">その子が、あなたを呼ぶときに使います。</p>
+          <h1 className="text-[32px] font-bold leading-tight tracking-[-0.02em] text-ink">はじめまして</h1>
+          <p className="mt-2 text-[15px] text-sub">その子が、あなたを呼ぶときに使います。</p>
           <div className="mt-8 space-y-4">
-            <label className="block"><span className="mb-1 block text-sm font-bold text-ink">お名前</span><input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="例：たいち" /></label>
-            <label className="block"><span className="mb-1 block text-sm font-bold text-ink">呼ばれたい名前（任意）</span><input className="field" value={callName} onChange={(e) => setCallName(e.target.value)} placeholder="例：たいちゃん" /></label>
+            <label className="block"><span className="mb-1.5 block px-1 text-[13px] font-semibold text-sub">お名前</span><input className="field" value={name} onChange={(e) => setName(e.target.value)} placeholder="例：たいち" /></label>
+            <label className="block"><span className="mb-1.5 block px-1 text-[13px] font-semibold text-sub">呼ばれたい名前（任意）</span><input className="field" value={callName} onChange={(e) => setCallName(e.target.value)} placeholder="例：たいちゃん" /></label>
           </div>
           <button
             className="btn mt-auto w-full"
@@ -63,8 +63,8 @@ export default function Onboarding() {
       {stage === "done" && (
         <section className="flex flex-1 flex-col">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/img/place.jpg" alt="" className="aspect-[16/10] w-full rounded-3xl object-cover" />
-          <h1 className="h-display mt-6 text-[28px]">{newName}が来ました</h1>
+          <img src="/img/place.jpg" alt="" className="aspect-[16/10] w-full rounded-[28px] object-cover" />
+          <h1 className="mt-6 text-[32px] font-bold leading-tight tracking-[-0.02em] text-ink">{newName}が来ました</h1>
           <p className="mt-2 text-sm leading-7 text-sub">Sotto をつなぐと、好きな子のそばで声で話せます。持っていなくても、アプリで今すぐ話せます。</p>
           <div className="mt-auto space-y-3">
             <Link href="/activate" className="btn w-full">Sotto をつなぐ</Link>
