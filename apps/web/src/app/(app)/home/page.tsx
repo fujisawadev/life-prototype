@@ -30,7 +30,7 @@ function moodColor(mind?: Inner["mind"], energy?: number): string {
 /** 会いたさ：人恋しさ（0〜100）を言葉に */
 function longing(social?: number): string {
   const s = social ?? 40;
-  return s >= 70 ? "会いたい" : s >= 40 ? "ちょっと" : "いまは平気";
+  return s >= 70 ? "会いたい" : s >= 40 ? "ちょっと" : "平気";
 }
 
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
@@ -50,7 +50,11 @@ export default function Home() {
   const online = devices.some((d) => d.online);
   const inner = life?.state.inner;
   const energy = inner?.body?.energy;
-  const today = (life?.events ?? []).filter((e) => DID.includes(e.kind) && isToday(e.world_time)).slice(0, 4);
+  const seen = new Set<string>();
+  const today = (life?.events ?? [])
+    .filter((e) => DID.includes(e.kind) && isToday(e.world_time))
+    .filter((e) => (seen.has(e.text) ? false : (seen.add(e.text), true)))
+    .slice(0, 4);
   const doing = life?.state.doing?.what ?? active.state.doing?.what;
 
   return (
@@ -63,7 +67,7 @@ export default function Home() {
           <span className="flex flex-col leading-[1.3]">
             <span className="text-[15px] font-semibold text-ink">{active.name}</span>
             <span className="flex items-center gap-1 text-xs text-sub">
-              {devices.length ? "Sotto とつながる子" : "アプリで話す子"}
+              {devices.length ? "Sotto" : "アプリのみ"}
               <svg viewBox="0 0 24 24" className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
             </span>
           </span>
@@ -109,26 +113,28 @@ export default function Home() {
         </div>
       </div>
 
-      {/* いまの状態 */}
-      <div className="mx-4 mt-6 grid grid-cols-3">
-        <div className="flex flex-col items-center gap-1.5">
+      {/* いまの状態（3列とも上でそろえる。気分は AI の言葉なので長さが変わる → 2行まで） */}
+      <div className="mx-4 mt-6 grid grid-cols-3 items-start">
+        <div className="flex flex-col items-center gap-1.5 px-2">
           <p className="text-xs leading-4 text-sub">気分</p>
-          <p className="flex h-[34px] items-center justify-center gap-[7px]">
-            <span className="h-2 w-2 rounded-full" style={{ background: moodColor(inner?.mind, energy) }} />
-            <span className="text-[20px] font-semibold leading-[34px] text-ink">{inner?.mind?.label ?? "—"}</span>
+          <p className="flex min-h-[34px] items-center justify-center gap-[6px]">
+            <span className="h-2 w-2 flex-none rounded-full" style={{ background: moodColor(inner?.mind, energy) }} />
+            <span className={`line-clamp-2 text-center font-semibold text-ink ${(inner?.mind?.label ?? "").length > 5 ? "text-[15px] leading-[1.35]" : "text-[20px] leading-[34px]"}`}>
+              {inner?.mind?.label ?? "—"}
+            </span>
           </p>
         </div>
-        <div className="flex flex-col items-center gap-1.5 border-l border-line">
+        <div className="flex flex-col items-center gap-1.5 border-l border-line px-2">
           <p className="text-xs leading-4 text-sub">元気</p>
-          <p className="flex h-[34px] items-baseline justify-center gap-[3px]">
+          <p className="flex min-h-[34px] items-baseline justify-center gap-[3px]">
             <span className="font-mont text-[28px] font-semibold leading-[34px] tracking-[-0.02em] text-ink tabular-nums">{energy != null ? Math.round(energy) : "—"}</span>
             <span className="text-[13px] font-medium text-note">/100</span>
           </p>
         </div>
-        <div className="flex flex-col items-center gap-1.5 border-l border-line">
+        <div className="flex flex-col items-center gap-1.5 border-l border-line px-2">
           <p className="text-xs leading-4 text-sub">会いたさ</p>
-          <p className="flex h-[34px] items-baseline justify-center">
-            <span className="text-[20px] font-semibold leading-[34px] text-ink">{longing(inner?.body?.social)}</span>
+          <p className="flex min-h-[34px] items-center justify-center">
+            <span className="text-center text-[20px] font-semibold leading-[34px] text-ink">{longing(inner?.body?.social)}</span>
           </p>
         </div>
       </div>

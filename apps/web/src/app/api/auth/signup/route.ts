@@ -12,7 +12,11 @@ export async function POST(req: Request) {
   if (String(passcode ?? "") !== team) return Response.json({ message: "合言葉が違います" }, { status: 403 });
   const id = String(login ?? "").trim().toLowerCase();
   if (!/^[a-z0-9._-]{2,32}$/.test(id)) {
-    return Response.json({ message: "ID は半角の英数字（2〜32文字）にしてください" }, { status: 400 });
+    const bad = [...new Set(id.replace(/[a-z0-9._-]/g, ""))].join(" ");
+    return Response.json(
+      { message: bad ? `ID に使えない文字（${bad}）が入っています。半角の英数字と . _ - だけにしてください` : "ID は2〜32文字にしてください" },
+      { status: 400 },
+    );
   }
   if (String(password ?? "").length < 8) return Response.json({ message: "パスワードは8文字以上にしてください" }, { status: 400 });
   const taken = await q(`select 1 from app_user where login = $1`, [id]);

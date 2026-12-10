@@ -80,6 +80,8 @@ function useTalkUnread(onTalk: boolean) {
     const check = async () => {
       try {
         const r = await api<{ messages: Array<{ role: string; source: string; created_at: string }> }>("/api/thread");
+        // 初めて開いたときは、過去の話しかけを未読に数えない
+        if (!localStorage.getItem(TALK_SEEN_KEY)) markTalkSeen();
         const seen = Date.parse(localStorage.getItem(TALK_SEEN_KEY) ?? "") || 0;
         const unread = r.messages.filter((m) => m.role === "assistant" && m.source === "haru" && Date.parse(m.created_at) > seen).length;
         if (!stop) setN(unread);
