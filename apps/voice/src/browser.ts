@@ -1,5 +1,6 @@
 import type WebSocket from "ws";
 import { endSession, getSettings, startSession } from "@cp/core";
+import { ticketAllows } from "./ticket";
 import { SonioxStt, sttAvailable } from "./stt";
 import { ttsAvailable } from "./tts";
 import { runTurn } from "./turn";
@@ -51,7 +52,7 @@ export function handleBrowser(ws: WebSocket) {
       if (stt) await stt.write(data as Buffer);
       return;
     }
-    let msg: { type: string; characterId?: string; text?: string };
+    let msg: { type: string; characterId?: string; text?: string; ticket?: string };
     try {
       msg = JSON.parse(data.toString());
     } catch {
@@ -61,6 +62,11 @@ export function handleBrowser(ws: WebSocket) {
       if (msg.type === "hello") {
         const settings = await getSettings();
         characterId = msg.characterId || settings.activeCharacterId;
+        if (!(await ticketAllows(msg.ticket, characterId))) {
+          send({ type: "error", message: "ログインし直してください" });
+          ws.close();
+          return;
+        }
         sessionId = await startSession(characterId, "browser");
         send({ type: "ready", sessionId, characterId, stt: sttAvailable(), tts: ttsAvailable() });
       } else if (msg.type === "opening") {

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Row, Toggle } from "@/components/companion";
 import { Avatar, Demo, SectionTitle, characterImage, useAppState } from "@/components/ui";
@@ -8,6 +9,7 @@ import { api, type Settings } from "@/lib/client";
 
 export default function Me() {
   const { state, active, reload } = useAppState();
+  const router = useRouter();
   const [name, setName] = useState("");
   const [call, setCall] = useState("");
   const [saved, setSaved] = useState(false);
@@ -106,7 +108,7 @@ export default function Me() {
               <p className="mt-1 text-xs text-note">
                 {d.online ? "つながっています" : `最後につながった：${d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("ja-JP") : "まだ"}`}
               </p>
-              <FirmwareRow device={d} latest={state.settings.firmwareLatest?.version} reload={reload} />
+              <FirmwareRow device={d} latest={d.fw_board ? state.settings.firmwareLatest?.[d.fw_board] : undefined} reload={reload} />
             </div>
           ))}
         </div>
@@ -118,6 +120,7 @@ export default function Me() {
 
       <section className="space-y-5">
         <SectionTitle title="会話の設定" />
+        <p className="text-xs text-note">試作のあいだ、この欄と開発者向けの設定は、使っている全員に効きます。</p>
         <Toggle label="向こうから話しかける" hint="話したいことができたら、本体から声で話しかけてくる" on={state.settings.openingFromMemory} onChange={(v) => setS({ openingFromMemory: v })} />
         <Toggle label="話しかけだけに答える" hint="テレビの声やほかの人との会話には返事をしない（判定に少し時間がかかる）" on={state.settings.addresseeCheck} onChange={(v) => setS({ addresseeCheck: v })} />
         <Toggle label="セーフティーモード" hint="子どもが使うとき用。話さない話題を決め、引き止めない" on={state.settings.safetyMode} onChange={(v) => setS({ safetyMode: v })} />
@@ -139,6 +142,19 @@ export default function Me() {
           </select>
         </Row>
         <Link href="/me/logs" className="block text-sm text-ink underline underline-offset-4">返事の速さと費用の記録</Link>
+      </section>
+
+      <section className="flex items-center justify-between text-sm">
+        <span className="text-sub">ID：{state.user.login}</span>
+        <button
+          className="chip"
+          onClick={async () => {
+            await api("/api/auth/logout", { method: "POST" });
+            router.replace("/login");
+          }}
+        >
+          ログアウト
+        </button>
       </section>
     </div>
   );

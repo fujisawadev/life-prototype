@@ -1,11 +1,13 @@
-import { getSettings, getWeather, jst, listNotes, openRequests, q, seasonOf, soulOf, weatherText, worldOfCharacter, type LifeEvent } from "@cp/core";
+import { getWeather, jst, listNotes, openRequests, q, seasonOf, soulOf, weatherText, worldOfCharacter, type LifeEvent } from "@cp/core";
+
+import { resolveCharacter, withUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 /** キャラの今・ノート・記録 */
-export async function GET(req: Request) {
+export const GET = withUser(async (userId, req: Request) => {
   const url = new URL(req.url);
-  const characterId = url.searchParams.get("characterId") || (await getSettings()).activeCharacterId;
+  const characterId = await resolveCharacter(userId, url.searchParams.get("characterId"));
   const world = await worldOfCharacter(characterId);
   if (!world) return Response.json({ world: null, events: [], notes: [] });
   const now = new Date();
@@ -38,4 +40,4 @@ export async function GET(req: Request) {
     events,
     history,
   });
-}
+});

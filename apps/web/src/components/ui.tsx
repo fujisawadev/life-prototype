@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api, type AppState } from "@/lib/client";
 
@@ -12,6 +12,12 @@ export function useAppState() {
   useEffect(() => {
     void reload();
   }, [reload]);
+  // まだキャラがいない人は、はじめての流れへ
+  const router = useRouter();
+  const pathname = usePathname();
+  useEffect(() => {
+    if (state && state.characters.length === 0 && !/^\/(onboarding|create)/.test(pathname)) router.replace("/onboarding");
+  }, [state, pathname, router]);
   const active = state ? (state.characters.find((c) => c.id === state.settings.activeCharacterId) ?? state.characters[0]) : undefined;
   return { state, active, reload };
 }

@@ -92,6 +92,11 @@ create table if not exists life_events (
   data jsonb,
   created_at timestamptz default now()
 );
+-- ログインと複数ユーザー（2026-12-10）。キャラは持ち主（owner_id）のもの。持ち主のいないキャラ（ひな形の初期データ）は起こさない
+alter table app_user add column if not exists login text unique;
+alter table app_user add column if not exists password_hash text;
+alter table app_user add column if not exists active_character_id text;
+alter table characters add column if not exists owner_id int references app_user(id);
 create index if not exists life_events_char_time on life_events (character_id, world_time desc);
 create table if not exists inner_history (
   id serial primary key,
@@ -144,8 +149,8 @@ export type Settings = {
   dailyMinutesLimit: number;
   /** 聞き取った文が自分への話しかけかを確かめ、違えば返事をしない（テレビ対策） */
   addresseeCheck: boolean;
-  /** voice が起動時に書く、配っている最新のファーム */
-  firmwareLatest?: { version: string; board: string };
+  /** voice が起動時に書く、配っている最新のファーム（{ ボード: 版 }） */
+  firmwareLatest?: Record<string, string>;
 };
 
 async function init(): Promise<void> {
@@ -172,6 +177,10 @@ async function init(): Promise<void> {
   await p.query(`delete from life_events where world_id = 'hidamari'`);
   await p.query(`update characters set state = state - 'doing' - 'mood' - 'lifeUntil' where state ? 'lifeUntil' and not (state ? 'heartbeatAt')`);
   await p.query(`delete from worlds where id = 'hidamari' and not exists (select 1 from characters where world_id = 'hidamari')`);
+  // ログイン導入前に話していたキャラは、最初のユーザー（id=1）のものにする。id=1 は最初に登録した人が引き継ぐ
+  await p.query(
+    `update characters set owner_id = 1 where owner_id is null and exists (select 1 from sessions s where s.character_id = characters.id)`,
+  );
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     await p.query(`insert into settings (key, value) values ($1, $2) on conflict do nothing`, [
       key,
@@ -208,4 +217,13 @@ export async function setSetting<K extends keyof Settings>(key: K, value: Settin
     key,
     JSON.stringify(value),
   ]);
+}
+
+/** キャラの持ち主（話し相手）の名前 */
+export async function userOfCharacter(characterId: string): Promise<{ name: string; call_name: string }> {
+  const rows = await q<{ name: string; call_name: string }>(
+    `select u.name, u.call_name from app_user u join characters c on c.owner_id = u.id where c.id = $1`,
+    [characterId],
+  );
+  return rows[0] ?? { name: "", call_name: "" };
 }

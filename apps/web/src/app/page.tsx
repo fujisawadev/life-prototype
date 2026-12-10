@@ -59,7 +59,7 @@ export default function Landing() {
             <a href="#price">料金</a>
           </nav>
           <div className="flex items-center gap-3">
-            <Link href="/home" className="text-sm text-body">ログイン</Link>
+            <Link href="/login" className="text-sm text-body">ログイン</Link>
             <Link href="/signup" className="btn !px-5 !py-2.5 !text-sm">はじめる</Link>
           </div>
         </div>

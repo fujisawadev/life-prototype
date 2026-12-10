@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
-import { getSettings, q, type Settings } from "./db";
+import { getSettings, q, userOfCharacter, type Settings } from "./db";
 import { buildOpeningRequest, buildSystem, buildTurnNote, type OpeningScene } from "./persona";
 import type { Character, CharacterState, TurnMetrics } from "./types";
 import { addLifeEvent, heartbeat, jst, listNotes, openRequests, recentLife, selfFacts, soulOf, worldNow, worldOfCharacter } from "./life";
@@ -29,14 +29,12 @@ export async function getCharacter(id: string): Promise<Character | undefined> {
   return rows[0];
 }
 
-export async function listCharacters(): Promise<Character[]> {
-  return q<Character>(`select id, name, preset, profile, state from characters order by created_at`);
+/** その人のキャラ。ownerId を省くと全員分（管理用） */
+export async function listCharacters(ownerId?: number): Promise<Character[]> {
+  if (ownerId === undefined) return q<Character>(`select id, name, preset, profile, state from characters order by created_at`);
+  return q<Character>(`select id, name, preset, profile, state from characters where owner_id = $1 order by created_at`, [ownerId]);
 }
 
-async function getUser() {
-  const rows = await q<{ name: string; call_name: string }>(`select name, call_name from app_user where id = 1`);
-  return rows[0] ?? { name: "", call_name: "" };
-}
 
 async function loadContext(characterId: string) {
   // しばらく起きていなければ、裏で起こしておく（会話は待たない）
@@ -44,7 +42,7 @@ async function loadContext(characterId: string) {
   const [character, settings, user, facts, summaries, world, life, self, notes, requests] = await Promise.all([
     getCharacter(characterId),
     getSettings(),
-    getUser(),
+    userOfCharacter(characterId),
     q<{ text: string }>(
       `select text from memories where character_id = $1 and kind = 'fact' and deleted_at is null order by created_at asc limit 60`,
       [characterId],
@@ -344,7 +342,10 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
     ]);
   }
   if (d.userName) {
-    await q(`update app_user set name = $1 where id = 1 and (name = '' or name = 'あなた')`, [d.userName]);
+    await q(
+      `update app_user set name = $1 where id = (select owner_id from characters where id = $2) and (name = '' or name = 'あなた')`,
+      [d.userName, cid],
+    );
   }
   if (d.lifeNote) await addLifeEvent(cid, "talk", d.lifeNote);
   for (const f of d.selfFacts ?? []) await addLifeEvent(cid, "self", f);

@@ -20,7 +20,7 @@ type SpeechRecognitionLike = {
  * ブラウザで話す。音声サーバーに WebSocket でつなぎ、押して話す。
  * 聞き取りのキーがなければブラウザの音声認識、声のキーがなければブラウザの読み上げで代わりにする。
  */
-export function useTalk(wsUrl: string, characterId: string | undefined) {
+export function useTalk(wsUrl: string, characterId: string | undefined, ticket?: string) {
   const [status, setStatus] = useState<TalkStatus>("connecting");
   const [lines, setLines] = useState<Line[]>([]);
   const [sessionId, setSessionId] = useState<number>();
@@ -77,7 +77,7 @@ export function useTalk(wsUrl: string, characterId: string | undefined) {
     ws.current = sock;
     setStatus("connecting");
     setLines([]);
-    sock.onopen = () => sock.send(JSON.stringify({ type: "hello", characterId }));
+    sock.onopen = () => sock.send(JSON.stringify({ type: "hello", characterId, ticket }));
     sock.onerror = () => {
       setError("音声サーバーにつながりません");
       setStatus("error");
@@ -141,7 +141,7 @@ export function useTalk(wsUrl: string, characterId: string | undefined) {
       sock.close();
       ws.current = null;
     };
-  }, [wsUrl, characterId]);
+  }, [wsUrl, characterId, ticket]);
 
   // 準備中（マイクの許可待ちなど）に止めるよう言われたら、準備が終わった時点で止める
   const starting = useRef(false);

@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { q } from "./db";
+import { q, userOfCharacter } from "./db";
 import type { Character, CharacterState } from "./types";
 import { getWeather, weatherText } from "./weather";
 import { appraise, describeInner, describeRelation, loadInner, saveInner, tickBody } from "./inner";
@@ -489,7 +489,7 @@ ${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけ
 
 /** 世界の住人全員を起こす */
 export async function heartbeatWorld(worldId: string, opts: { force?: boolean } = {}): Promise<number> {
-  const rows = await q<{ id: string }>(`select id from characters where world_id = $1`, [worldId]);
+  const rows = await q<{ id: string }>(`select id from characters where world_id = $1 and owner_id is not null`, [worldId]);
   let n = 0;
   for (const r of rows) n += await heartbeat(r.id, opts).catch((e) => (console.error("heartbeat", e), 0));
   return n;
@@ -533,8 +533,8 @@ export async function deliverDueReminders(): Promise<number> {
       const c = await getCharacterRow(r.character_id);
       if (!c) continue;
       const p = c.profile;
-      const user = await q<{ name: string; call_name: string }>(`select name, call_name from app_user where id = 1`);
-      const call = userCall(p, user[0]?.name ?? "", user[0]?.call_name ?? "");
+      const user = await userOfCharacter(r.character_id);
+      const call = userCall(p, user.name, user.call_name);
       const late = Date.now() - Date.parse(r.due_at!) > 10 * 60 * 1000;
       const res = await ai().messages.create({
         model: "claude-haiku-5-5",

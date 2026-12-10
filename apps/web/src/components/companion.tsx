@@ -10,7 +10,7 @@ type Mem = { id: number; kind: string; text: string; created_at: string };
 export const STAGES = ["出会ったばかり", "知り合い", "なじんできた", "仲良し", "相棒"];
 
 export function TalkTab(props: { state: AppState; characterId: string; onAfter: () => void }) {
-  const talk = useTalk(voiceWsUrl(props.state.voiceWs), props.characterId);
+  const talk = useTalk(voiceWsUrl(props.state.voiceWs), props.characterId, props.state.voiceTicket);
   const [text, setText] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
   const holding = useRef(false);

@@ -1,6 +1,6 @@
 # life-prototype
 
-置いておくと「話していない間も暮らしていて、自分から話しかけてくる」キャラクターの試作です。手のひらサイズの会話デバイス（AtomS3R）と、スマホのブラウザの両方で話せます。
+置いておくと「話していない間も暮らしていて、自分から話しかけてくる」キャラクターの試作です。手のひらサイズの会話デバイス（Waveshare ESP32-S3-AUDIO-Board、前は M5Stack AtomS3R）と、スマホのブラウザの両方で話せます。
 
 - 作った人：矢野（PM。エンジニアではありません）と Claude Code。2026年12月2日〜4日に作りました
 - 目的：体験を確かめるための試作です。製品のコードとしての設計や安全対策は、これから詰める前提です
@@ -14,6 +14,7 @@ npm workspaces のモノレポです。言語はすべて TypeScript です。
 packages/core   会話と暮らしの中身（DB、会話エンジン、キャラの内側の状態、heartbeat、頼まれごと、キャラ生成）
 apps/voice      音声サーバー（Node の http + ws）。本体とブラウザの音声、OTA／アクティベーション、定期実行
 apps/web        Next.js 16（App Router）＋ React 19 ＋ Tailwind v4。LP、アプリ画面、API
+firmware        本体のファーム。xiaozhi-esp32 v2.6.0 を改造したもの（C++ / ESP-IDF）。ビルドは firmware/sotto/README.md
 ```
 
 | サービス | 役割 | 主なエンドポイント |
@@ -54,6 +55,8 @@ npm run dev:web           # :3000
 | `TTS_CONCURRENCY` | voice | 声の合成の同時数（既定 1。Soniox の上限に合わせている） |
 | `PUBLIC_HOST` | voice | OTA が本体に返す WebSocket の行き先のホスト名 |
 | `DEVICE_TOKEN` | voice | 本体に渡すトークン（いまはサーバー側で検証していない） |
+| `TEAM_PASSCODE` | web | **必須**。アカウントを作るときに入れるチームの合言葉。知っている人だけが登録できる |
+| `SESSION_SECRET` | web, voice | **必須**。ログインの cookie と、ブラウザから voice につなぐ通行証の署名の鍵。web と voice で**同じ値**にする（長いランダムな文字列） |
 | `NEXT_PUBLIC_VOICE_WS` | web | ブラウザがつなぐ voice の WebSocket の URL（ビルド時に埋め込まれる） |
 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | voice | 旧構成の名残。使っていない |
 

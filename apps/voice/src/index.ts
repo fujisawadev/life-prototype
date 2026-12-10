@@ -3,7 +3,7 @@ import { WebSocketServer } from "ws";
 import { deliverDueReminders, ensureSchema, heartbeatAllWorlds, setSetting } from "@cp/core";
 import { handleBrowser } from "./browser";
 import { connectedDevices, deliverToDevices, handleDevice } from "./device";
-import { firmwareFile, latestFirmware } from "./firmware";
+import { allFirmware, firmwareFile } from "./firmware";
 import { handleActivate, handleOta } from "./ota";
 import { sttAvailable } from "./stt";
 import { ttsAvailable } from "./tts";
@@ -79,9 +79,12 @@ ensureSchema()
     // ハルからの話しかけ・頼まれた知らせを、つながっている本体に声で届ける。本体への指示（更新）も送る
     setInterval(() => deliverToDevices().catch((e) => console.error("deliverToDevices", e)), 5 * 1000);
     // 配っている最新のファームを、web から見えるように設定に書く
-    const fw = latestFirmware();
-    if (fw) setSetting("firmwareLatest", { version: fw.version, board: fw.board }).catch((e) => console.error("firmwareLatest", e));
-    console.log(`devices connected: ${connectedDevices.size}, firmware: ${fw?.version ?? "none"}`);
+    // ボードごとの版を { ボード: 版 } で持つ
+    const fws = allFirmware();
+    setSetting("firmwareLatest", Object.fromEntries(fws.map((f) => [f.board, f.version]))).catch((e) =>
+      console.error("firmwareLatest", e),
+    );
+    console.log(`devices connected: ${connectedDevices.size}, firmware: ${fws.map((f) => `${f.board}@${f.version}`).join(", ") || "none"}`);
   })
   .catch((e) => {
     console.error("DB の準備に失敗", e);

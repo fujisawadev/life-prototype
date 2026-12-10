@@ -1,0 +1,36 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+/** セッションの署名と確認だけ（proxy からも使うので、DB や next/headers に依存しない） */
+export const SESSION_COOKIE = "sotto_session";
+export const MAX_AGE = 60 * 60 * 24 * 60; // 60日
+
+function secret(): string {
+  const s = process.env.SESSION_SECRET || process.env.TEAM_PASSCODE;
+  if (!s) throw new Error("SESSION_SECRET（または TEAM_PASSCODE）が設定されていません");
+  return s;
+}
+
+const sign = (v: string) => createHmac("sha256", secret()).update(v).digest("base64url");
+
+export function sessionToken(userId: number): string {
+  const v = String(userId);
+  return `${v}.${sign(v)}`;
+}
+
+export function verifySession(token: string | undefined): number | undefined {
+  if (!token) return undefined;
+  const i = token.lastIndexOf(".");
+  if (i <= 0) return undefined;
+  const v = token.slice(0, i);
+  const sig = Buffer.from(token.slice(i + 1));
+  const want = Buffer.from(sign(v));
+  if (sig.length !== want.length || !timingSafeEqual(sig, want)) return undefined;
+  const id = Number(v);
+  return Number.isInteger(id) && id > 0 ? id : undefined;
+}
+
+/** ブラウザから voice（声の会話）につなぐときの通行証。voice は同じ鍵で確かめ、キャラの持ち主と照らし合わせる */
+export function voiceTicket(userId: number): string {
+  const v = `voice:${userId}`;
+  return `${userId}.${sign(v)}`;
+}

@@ -1,0 +1,36 @@
+import { q } from "@cp/core";
+import { hashPassword, setSessionCookie } from "@/lib/auth";
+
+/**
+ * アカウントを作る。チームの合言葉（TEAM_PASSCODE）を知っている人だけ。
+ * ログイン導入前のデータ（id=1）が残っていれば、最初に登録した人がそれを引き継ぐ。
+ */
+export async function POST(req: Request) {
+  const { login, password, passcode } = (await req.json()) as { login?: string; password?: string; passcode?: string };
+  const team = process.env.TEAM_PASSCODE;
+  if (!team) return Response.json({ message: "サーバーに TEAM_PASSCODE が設定されていません" }, { status: 500 });
+  if (String(passcode ?? "") !== team) return Response.json({ message: "合言葉が違います" }, { status: 403 });
+  const id = String(login ?? "").trim().toLowerCase();
+  if (!/^[a-z0-9._-]{2,32}$/.test(id)) {
+    return Response.json({ message: "ID は半角の英数字（2〜32文字）にしてください" }, { status: 400 });
+  }
+  if (String(password ?? "").length < 8) return Response.json({ message: "パスワードは8文字以上にしてください" }, { status: 400 });
+  const taken = await q(`select 1 from app_user where login = $1`, [id]);
+  if (taken.length) return Response.json({ message: "その ID はもう使われています" }, { status: 409 });
+  const hash = hashPassword(String(password));
+  const claimed = await q<{ id: number }>(
+    `update app_user set login = $1, password_hash = $2 where id = 1 and login is null returning id`,
+    [id, hash],
+  );
+  const userId =
+    claimed[0]?.id ??
+    (
+      await q<{ id: number }>(
+        `insert into app_user (id, login, password_hash) values ((select coalesce(max(id), 0) + 1 from app_user), $1, $2) returning id`,
+        [id, hash],
+      )
+    )[0].id;
+  await setSessionCookie(userId);
+  const chars = await q(`select 1 from characters where owner_id = $1 limit 1`, [userId]);
+  return Response.json({ ok: true, hasCharacter: chars.length > 0 });
+}

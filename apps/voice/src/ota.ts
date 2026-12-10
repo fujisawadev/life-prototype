@@ -38,10 +38,10 @@ export async function handleOta(req: IncomingMessage, res: ServerResponse, body:
   const app = (info as { application?: { version?: string } }).application;
   const board = (info as { board?: { type?: string } }).board?.type;
   // 配っているファームが同じ基板向けなら、その版と場所を返す。本体は自分より新しければ書き換える
-  const fw = latestFirmware();
+  const fw = latestFirmware(board);
   const firmware =
-    fw && (!board || board === fw.board)
-      ? { version: fw.version, url: `https://${process.env.PUBLIC_HOST || req.headers["x-forwarded-host"] || req.headers.host}/firmware/${fw.file}` }
+    fw
+      ?{ version: fw.version, url: `https://${process.env.PUBLIC_HOST || req.headers["x-forwarded-host"] || req.headers.host}/firmware/${fw.file}` }
       : { version: app?.version ?? "0.0.0", url: "" };
   const out: Record<string, unknown> = {
     server_time: { timestamp: Date.now(), timezone_offset: 540 },
