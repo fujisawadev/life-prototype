@@ -12,7 +12,7 @@ const containerVariables = [
 
 function serviceFor(url) {
   const path = url.pathname.replace(/\/$/, "");
-  return path === "/browser" || path === "/health" || path === "/xiaozhi" || path.startsWith("/xiaozhi/")
+  return path === "/browser" || path === "/health" || path === "/xiaozhi" || path.startsWith("/xiaozhi/") || path.startsWith("/firmware/")
     ? "voice"
     : "web";
 }
