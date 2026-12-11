@@ -4,9 +4,10 @@ COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
 COPY apps/voice/package.json apps/voice/
 COPY apps/web/package.json apps/web/
-RUN npm ci
+RUN npm ci --no-audit
 COPY packages/core packages/core
 COPY apps/web apps/web
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build -w web
 WORKDIR /app/apps/web
 CMD ["sh", "-c", "npx next start -p ${PORT:-3000}"]

@@ -19,6 +19,8 @@ export function pool_(): pg.Pool {
 }
 
 const SCHEMA = `
+-- web と voice が同時に起動しても、テーブル作成が競合しないようにする。
+select pg_advisory_xact_lock(hashtext('sotto.schema'));
 create table if not exists app_user (
   id int primary key,
   name text not null default 'あなた',

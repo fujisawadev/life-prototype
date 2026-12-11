@@ -8,7 +8,7 @@
 
 ## 構成
 
-npm workspaces のモノレポです。言語はすべて TypeScript です。
+npm workspaces のモノレポです。アプリ本体は TypeScript です。
 
 ```
 packages/core   会話と暮らしの中身（DB、会話エンジン、キャラの内側の状態、heartbeat、頼まれごと、キャラ生成）
@@ -40,7 +40,7 @@ Node 22 と Postgres が必要です。
 npm install
 cp .env.example .env      # キーを入れる
 npm run dev:voice         # :8787
-npm run dev:web           # :3000
+node --env-file=.env --run dev:web  # :3000
 ```
 
 ### 環境変数
@@ -57,9 +57,18 @@ npm run dev:web           # :3000
 | `DEVICE_TOKEN` | voice | 本体に渡すトークン（いまはサーバー側で検証していない） |
 | `TEAM_PASSCODE` | web | **必須**。アカウントを作るときに入れるチームの合言葉。知っている人だけが登録できる |
 | `SESSION_SECRET` | web, voice | **必須**。ログインの cookie と、ブラウザから voice につなぐ通行証の署名の鍵。web と voice で**同じ値**にする（長いランダムな文字列） |
-| `NEXT_PUBLIC_VOICE_WS` | web | ブラウザがつなぐ voice の WebSocket の URL（ビルド時に埋め込まれる） |
+| `VOICE_WS_URL` | web | ブラウザがつなぐ voice の WebSocket の URL（実行時に設定） |
+| `NEXT_PUBLIC_VOICE_WS` | web | `VOICE_WS_URL` が未設定のときの WebSocket の URL（ビルド時に設定） |
 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | voice | 旧構成の名残。使っていない |
 
 ## デプロイ（いま）
 
 Railway に web・voice・Postgres の3サービスを置いています（リージョンは US West）。`Dockerfile.web` と `Dockerfile.voice` でビルドし、`railway up --service <name>` で上げています。会社の環境に移すときは、どこに置いても動くはずです。ただし、本体から話しかける構成にするなら、置き場所の選び方が変わります（[docs/HANDOFF.md](docs/HANDOFF.md) の「常に話せる構成」）。
+
+## Cloudflare の社内検証
+
+会社の `amdy-ai-toy-sotto` アカウントにある [社内検証用 Worker](https://amdy-ai-toy-sotto-staging.amdy-ai-toy-sotto.workers.dev/) は、Cloudflare Access で `@algomatic-dynamics.com` のメール認証を必須にしています。
+
+Cloudflare の Workers Builds で会社 GitHub の `main` を選び、リポジトリ直下から `npx --yes wrangler@4.172.1 deploy` を実行します。[`wrangler.jsonc`](wrangler.jsonc) が web と voice のコンテナをビルドし、Workers Builds は push ごとに両方を反映します。ブラウザは同じホストの `/browser` で voice に接続します。
+
+`DATABASE_URL`、`ANTHROPIC_API_KEY`、`SONIOX_API_KEY`、`TEAM_PASSCODE`、`SESSION_SECRET` は Worker のシークレットに設定します。空の Postgres を設定すると、起動時にテーブルが作られます。Cron が毎分 voice のヘルスチェックを実行し、停止していれば起動します。

@@ -1,0 +1,25 @@
+{
+  "name": "amdy-ai-toy-sotto-staging",
+  "account_id": "7886924d1d39ddbb11f14d169cdb7e2a",
+  "main": "apps/cloudflare/worker.mjs",
+  "compatibility_date": "2026-12-10",
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["* * * * *"] },
+  "containers": [
+    {
+      "class_name": "SottoContainer",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "web": { "dockerfile": "./Dockerfile.web", "build_context": "." },
+        "voice": { "dockerfile": "./Dockerfile.voice", "build_context": "." }
+      }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "SOTTO", "class_name": "SottoContainer" }]
+  },
+  "exports": {
+    "SottoContainer": { "type": "durable-object", "storage": "sqlite" }
+  }
+}

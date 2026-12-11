@@ -36,7 +36,7 @@ export const GET = withUser(async (userId) => {
           ? !!(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION)
           : !!process.env.SONIOX_API_KEY,
     })),
-    voiceWs: process.env.NEXT_PUBLIC_VOICE_WS ?? "",
+    voiceWs: process.env.VOICE_WS_URL || process.env.NEXT_PUBLIC_VOICE_WS || "",
     voiceTicket: voiceTicket(userId),
   });
 });

@@ -33,7 +33,7 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
 }
 
 export const voiceWsUrl = (fromState?: string) =>
-  process.env.NEXT_PUBLIC_VOICE_WS || fromState || "ws://localhost:8787/browser";
+  fromState || process.env.NEXT_PUBLIC_VOICE_WS || "ws://localhost:8787/browser";
 
 /** 声の試聴。Azure がなければブラウザの読み上げで代わりに鳴らす */
 export async function previewVoice(voice: Profile["voice"], text: string) {

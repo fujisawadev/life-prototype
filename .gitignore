@@ -1,7 +1,10 @@
 node_modules
 .next
 .env
-.env.local
+.env.*
+!.env.example
+.dev.vars*
+.wrangler
 *.log
 .DS_Store
 dist

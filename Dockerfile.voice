@@ -4,7 +4,7 @@ COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
 COPY apps/voice/package.json apps/voice/
 COPY apps/web/package.json apps/web/
-RUN npm ci --ignore-scripts
+RUN npm ci --workspace voice --workspace @cp/core --omit=dev --ignore-scripts --no-audit
 COPY packages/core packages/core
 COPY apps/voice apps/voice
 WORKDIR /app/apps/voice
