@@ -1,20 +1,27 @@
 import { q } from "@cp/core";
 import { hashPassword, setSessionCookie } from "@/lib/auth";
 
+/**
+ * 合言葉が要るか。TEAM_PASSCODE があっても、Cloudflare Access を通ってきた人（社内の認証済み）には聞かない。
+ * Access は通した要求に Cf-Access-Authenticated-User-Email を付ける（/api/auth は Bypass にしない前提）。
+ */
+const needPasscode = (req: Request) =>
+  Boolean(process.env.TEAM_PASSCODE) && !req.headers.get("cf-access-authenticated-user-email");
+
 /** 登録にチームの合言葉が要るか（登録画面が欄を出すかどうかに使う） */
-export function GET() {
-  return Response.json({ passcode: Boolean(process.env.TEAM_PASSCODE) });
+export function GET(req: Request) {
+  return Response.json({ passcode: needPasscode(req) });
 }
 
 /**
  * アカウントを作る。TEAM_PASSCODE が設定されていれば、その合言葉を知っている人だけ。
- * 設定がなければ合言葉なしで作れる（Cloudflare Access などで、サイトに入れる人をすでに絞っている前提）。
+ * 設定がないとき、または Cloudflare Access を通ってきたときは、合言葉なしで作れる。
  * ログイン導入前のデータ（id=1）が残っていれば、最初に登録した人がそれを引き継ぐ。
  */
 export async function POST(req: Request) {
   const { login, password, passcode } = (await req.json()) as { login?: string; password?: string; passcode?: string };
   const team = process.env.TEAM_PASSCODE;
-  if (team && String(passcode ?? "") !== team) return Response.json({ message: "合言葉が違います" }, { status: 403 });
+  if (needPasscode(req) && String(passcode ?? "") !== team) return Response.json({ message: "合言葉が違います" }, { status: 403 });
   const id = String(login ?? "").trim().toLowerCase();
   if (!/^[a-z0-9._-]{2,32}$/.test(id)) {
     const bad = [...new Set(id.replace(/[a-z0-9._-]/g, ""))].join(" ");
