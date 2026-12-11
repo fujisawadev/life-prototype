@@ -50,6 +50,12 @@ export class SottoContainer extends DurableObject {
 
   async start(container, name, origin) {
     const service = services[name];
+    const image = container.images[name];
+    if (container.running) {
+      // 常駐中も、自動デプロイでイメージが変わったら新しいイメージで起動する。
+      const runningImage = (await container.inspect())?.image;
+      if (runningImage && runningImage !== image) await container.destroy();
+    }
     if (!container.running) {
       const env = Object.fromEntries(
         containerVariables
@@ -63,7 +69,7 @@ export class SottoContainer extends DurableObject {
         env.VOICE_WS_URL = this.env.VOICE_WS_URL || voiceUrl.href;
       }
       container.start({
-        image: container.images[name],
+        image,
         instance: service.instance,
         enableInternet: true,
         env,
