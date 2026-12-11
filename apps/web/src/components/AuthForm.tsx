@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/client";
 
-/** ログインと登録（社内試用。登録にはチームの合言葉が要る） */
+/** ログインと登録（社内試用。サーバーに TEAM_PASSCODE があるときだけ、登録に合言葉が要る） */
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
   const [login, setLogin] = useState("");
@@ -14,6 +14,10 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const signup = mode === "signup";
+  const [needPass, setNeedPass] = useState(false);
+  useEffect(() => {
+    if (signup) void api<{ passcode: boolean }>("/api/auth/signup").then((r) => setNeedPass(r.passcode)).catch(() => {});
+  }, [signup]);
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-6 py-10">
@@ -21,7 +25,9 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       <h1 className="mt-14 text-[32px] font-bold leading-tight tracking-[-0.02em] text-ink">{signup ? "アカウントを作る" : "ログイン"}</h1>
       <p className="mt-2 text-[15px] leading-7 text-sub">
         {signup
-          ? "記憶と設定は、このアカウントに保存されます。いまは社内の試用だけなので、チームの合言葉が要ります。"
+          ? needPass
+            ? "記憶と設定は、このアカウントに保存されます。いまは社内の試用だけなので、チームの合言葉が要ります。"
+            : "記憶と設定は、このアカウントに保存されます。"
           : "登録した ID とパスワードを入れてください。"}
       </p>
       <form
@@ -51,14 +57,14 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           <span className="mb-1.5 block px-1 text-[13px] font-semibold text-sub">パスワード</span>
           <input className="field" type="password" autoComplete={signup ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={signup ? "8文字以上" : ""} />
         </label>
-        {signup && (
+        {signup && needPass && (
           <label className="block">
             <span className="mb-1.5 block px-1 text-[13px] font-semibold text-sub">チームの合言葉</span>
             <input className="field" type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} />
           </label>
         )}
         {error && <p className="text-sm text-[#FF3B30]">{error}</p>}
-        <button className="btn w-full" disabled={busy || !login || !password || (signup && !passcode)}>
+        <button className="btn w-full" disabled={busy || !login || !password || (signup && needPass && !passcode)}>
           {busy ? "少し待ってください" : signup ? "登録してはじめる" : "ログイン"}
         </button>
       </form>
