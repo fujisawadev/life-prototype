@@ -489,7 +489,7 @@ ${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけ
 
 /** 世界の住人全員を起こす */
 export async function heartbeatWorld(worldId: string, opts: { force?: boolean } = {}): Promise<number> {
-  const rows = await q<{ id: string }>(`select id from characters where world_id = $1 and owner_id is not null`, [worldId]);
+  const rows = await q<{ id: string }>(`select c.id from characters c join app_user u on u.id = c.owner_id where c.world_id = $1 and u.login is not null`, [worldId]);
   let n = 0;
   for (const r of rows) n += await heartbeat(r.id, opts).catch((e) => (console.error("heartbeat", e), 0));
   return n;

@@ -16,7 +16,7 @@ export function GET(req: Request) {
 /**
  * アカウントを作る。TEAM_PASSCODE が設定されていれば、その合言葉を知っている人だけ。
  * 設定がないとき、または Cloudflare Access を通ってきたときは、合言葉なしで作れる。
- * ログイン導入前のデータ（id=1）が残っていれば、最初に登録した人がそれを引き継ぐ。
+ * いつも新しい人として作る（ログイン導入前のデータは引き継がない）。
  */
 export async function POST(req: Request) {
   const { login, password, passcode } = (await req.json()) as { login?: string; password?: string; passcode?: string };
@@ -34,18 +34,12 @@ export async function POST(req: Request) {
   const taken = await q(`select 1 from app_user where login = $1`, [id]);
   if (taken.length) return Response.json({ message: "その ID はもう使われています" }, { status: 409 });
   const hash = hashPassword(String(password));
-  const claimed = await q<{ id: number }>(
-    `update app_user set login = $1, password_hash = $2 where id = 1 and login is null returning id`,
-    [id, hash],
-  );
-  const userId =
-    claimed[0]?.id ??
-    (
-      await q<{ id: number }>(
-        `insert into app_user (id, login, password_hash) values ((select coalesce(max(id), 0) + 1 from app_user), $1, $2) returning id`,
-        [id, hash],
-      )
-    )[0].id;
+  const userId = (
+    await q<{ id: number }>(
+      `insert into app_user (id, login, password_hash) values ((select coalesce(max(id), 0) + 1 from app_user), $1, $2) returning id`,
+      [id, hash],
+    )
+  )[0].id;
   await setSessionCookie(userId);
   const chars = await q(`select 1 from characters where owner_id = $1 limit 1`, [userId]);
   return Response.json({ ok: true, hasCharacter: chars.length > 0 });
