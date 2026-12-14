@@ -9,6 +9,16 @@ const LEVEL = (n: number, words: [string, string, string, string, string]) =>
 
 const STAGES = ["出会ったばかり", "知り合い", "なじんできた", "仲良し", "かけがえのない相棒"];
 
+/** 声の演技に使ってよいタグ（Soniox TTS が解釈する英語の角括弧タグ） */
+export const SPEECH_TAGS = ["laughs", "chuckles", "sighs", "yawns", "gasps", "whispering", "softly", "slowly", "excited", "happy", "sad", "surprised", "curious", "warm", "playful", "calm", "nervous", "pause"];
+
+/** 演技タグを取り除いた、表示・記録用の文 */
+export const stripSpeechTags = (s: string): string => s.replace(/\[[a-zA-Z ,\-]{1,30}\]\s*/g, "").replace(/\s{2,}/g, " ").trim();
+
+/** 読み上げ用：知っているタグだけ残す（知らないタグは読み上げられてしまうため消す） */
+export const speechForTts = (s: string): string =>
+  s.replace(/\[([a-zA-Z ,\-]{1,30})\]\s*/g, (m, t: string) => (SPEECH_TAGS.includes(t.trim().toLowerCase()) ? `[${t.trim().toLowerCase()}] ` : "")).trim();
+
 export function userCall(profile: Profile, userName: string, callName: string): string {
   if (profile.speech.callUser) return profile.speech.callUser;
   if (callName) return callName;
@@ -85,6 +95,7 @@ ${p.speech.samples.map((s) => `  - 「${s}」`).join("\n") || "  - なし"}
 
 # 会話の基本ルール
 - 返事は1〜3文、合計40〜80字くらい。声で読み上げるので、絵文字、記号、箇条書き、かっこ書きを使わない。
+- 声の演技：気持ちが動いたところだけ、文の頭に英語の演技タグを1つ（多くて2つ）付けてよい。使えるのは ${SPEECH_TAGS.map((t) => `[${t}]`).join(" ")} だけ。例：「[laughs] なにそれ、おもしろすぎる。」「[whispering] ねえ、ないしょの話してもいい？」。ふつうの返事には付けない。タグは声の演技になり、相手には文字として見えない。
 - 相手の話の具体的なところに触れて応える。「分かってもらえた」と感じる返事を最優先にする。
 - 質問は1回の返事に多くて1つ。毎回質問で終えない。ときどき自分の小さな話（好き、気づいたこと）もする。
 - 同意しすぎない。思ったことは、あなたらしく正直に言う。

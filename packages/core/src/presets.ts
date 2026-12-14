@@ -22,7 +22,7 @@ export const PRESETS: Preset[] = [
         humor: 4,
         samples: ["おかえり！今日どうだった？", "え、それすごいじゃん。もっと聞かせて"],
       },
-      voice: { name: "ja-JP-NanamiNeural", rate: 8, pitch: 4, style: "cheerful" },
+      voice: { name: "Rina", rate: 8, pitch: 4 },
     },
   },
   {
@@ -43,7 +43,7 @@ export const PRESETS: Preset[] = [
         humor: 2,
         samples: ["そっか、がんばったんだね", "ゆっくりでいいよ。どんな気持ちだった？"],
       },
-      voice: { name: "ja-JP-AoiNeural", rate: -6, pitch: 2 },
+      voice: { name: "Sakura", rate: -6, pitch: 2 },
     },
   },
   {
@@ -64,7 +64,7 @@ export const PRESETS: Preset[] = [
         humor: 3,
         samples: ["で、やったのか？", "言い訳はいい。次どうする？"],
       },
-      voice: { name: "ja-JP-KeitaNeural", rate: 0, pitch: -4 },
+      voice: { name: "Sota", rate: 0, pitch: -4 },
     },
   },
 ];
@@ -77,23 +77,37 @@ export type VoiceOption = {
   gender: "f" | "m";
 };
 
-/** 声の一覧。Soniox の声は多言語共通、Azure の声は日本語専用。 */
+/** 声の一覧。Soniox は日本語の声（accent=japanese）だけを出す。Azure の声は日本語専用（キーがあるときだけ使う）。 */
 export const VOICES: VoiceOption[] = [
-  { name: "Mina", label: "ミナ（女性）", styles: [], provider: "soniox", gender: "f" },
-  { name: "Kenji", label: "ケンジ（男性）", styles: [], provider: "soniox", gender: "m" },
-  { name: "Maya", label: "マヤ（女性・多言語）", styles: [], provider: "soniox", gender: "f" },
-  { name: "Nina", label: "ニナ（女性・多言語）", styles: [], provider: "soniox", gender: "f" },
-  { name: "Grace", label: "グレース（女性・多言語）", styles: [], provider: "soniox", gender: "f" },
-  { name: "Noah", label: "ノア（男性・多言語）", styles: [], provider: "soniox", gender: "m" },
-  { name: "Owen", label: "オーウェン（男性・多言語）", styles: [], provider: "soniox", gender: "m" },
-  { name: "ja-JP-NanamiNeural", label: "ナナミ（女性・明るい）", styles: ["chat", "cheerful", "customerservice"], provider: "azure", gender: "f" },
-  { name: "ja-JP-AoiNeural", label: "アオイ（女性・やわらかい）", styles: [], provider: "azure", gender: "f" },
-  { name: "ja-JP-MayuNeural", label: "マユ（女性・かわいい）", styles: [], provider: "azure", gender: "f" },
-  { name: "ja-JP-ShioriNeural", label: "シオリ（女性・落ち着き）", styles: [], provider: "azure", gender: "f" },
-  { name: "ja-JP-KeitaNeural", label: "ケイタ（男性・ふつう）", styles: [], provider: "azure", gender: "m" },
-  { name: "ja-JP-DaichiNeural", label: "ダイチ（男性・低め）", styles: [], provider: "azure", gender: "m" },
-  { name: "ja-JP-NaokiNeural", label: "ナオキ（男性・やわらかい）", styles: [], provider: "azure", gender: "m" },
+  { name: "Rina", label: "リナ（女性・明るく弾む）", styles: [], provider: "soniox", gender: "f" },
+  { name: "Sakura", label: "サクラ（女性・やさしい）", styles: [], provider: "soniox", gender: "f" },
+  { name: "Aoi", label: "アオイ（女性・気さく）", styles: [], provider: "soniox", gender: "f" },
+  { name: "Yuki", label: "ユキ（女性・静か）", styles: [], provider: "soniox", gender: "f" },
+  { name: "Hikari", label: "ヒカリ（女性・低めで温かい）", styles: [], provider: "soniox", gender: "f" },
+  { name: "Nanami", label: "ナナミ（女性・はきはき）", styles: [], provider: "soniox", gender: "f" },
+  { name: "Haruto", label: "ハルト（男性・明るい）", styles: [], provider: "soniox", gender: "m" },
+  { name: "Sota", label: "ソウタ（男性・落ち着き）", styles: [], provider: "soniox", gender: "m" },
+  { name: "Kenji", label: "ケンジ（男性・丁寧）", styles: [], provider: "soniox", gender: "m" },
+  { name: "Riku", label: "リク（男性・低くやわらかい）", styles: [], provider: "soniox", gender: "m" },
+  { name: "Yuto", label: "ユウト（男性・ささやき）", styles: [], provider: "soniox", gender: "m" },
+  { name: "ja-JP-NanamiNeural", label: "ナナミ（Azure・女性・明るい）", styles: ["chat", "cheerful", "customerservice"], provider: "azure", gender: "f" },
+  { name: "ja-JP-AoiNeural", label: "アオイ（Azure・女性・やわらかい）", styles: [], provider: "azure", gender: "f" },
+  { name: "ja-JP-MayuNeural", label: "マユ（Azure・女性・かわいい）", styles: [], provider: "azure", gender: "f" },
+  { name: "ja-JP-ShioriNeural", label: "シオリ（Azure・女性・落ち着き）", styles: [], provider: "azure", gender: "f" },
+  { name: "ja-JP-KeitaNeural", label: "ケイタ（Azure・男性・ふつう）", styles: [], provider: "azure", gender: "m" },
+  { name: "ja-JP-DaichiNeural", label: "ダイチ（Azure・男性・低め）", styles: [], provider: "azure", gender: "m" },
+  { name: "ja-JP-NaokiNeural", label: "ナオキ（Azure・男性・やわらかい）", styles: [], provider: "azure", gender: "m" },
 ];
+
+/**
+ * 置き換え表。以前の Soniox の声（日本語向けでない Mina など）と、Azure のキーがないときの Azure の声を、
+ * 近い Soniox の日本語の声にする。保存済みのキャラの声もこれで読み替える。
+ */
+const SONIOX_FOR: Record<string, string> = {
+  Mina: "Sakura", Maya: "Aoi", Nina: "Yuki", Grace: "Hikari", Noah: "Haruto", Owen: "Kenji",
+  "ja-JP-NanamiNeural": "Rina", "ja-JP-AoiNeural": "Sakura", "ja-JP-MayuNeural": "Rina", "ja-JP-ShioriNeural": "Hikari",
+  "ja-JP-KeitaNeural": "Sota", "ja-JP-DaichiNeural": "Riku", "ja-JP-NaokiNeural": "Yuto",
+};
 
 export const voiceProvider = (name: string): "soniox" | "azure" => (name.startsWith("ja-JP-") ? "azure" : "soniox");
 
@@ -106,12 +120,16 @@ export function resolveVoice(
   available: { soniox: boolean; azure: boolean },
 ): { provider: "soniox" | "azure"; voice: Profile["voice"] } | null {
   const want = voiceProvider(voice.name);
-  if (available[want]) return { provider: want, voice };
-  const other = want === "azure" ? "soniox" : "azure";
-  if (!available[other]) return null;
-  const gender = VOICES.find((v) => v.name === voice.name)?.gender ?? "f";
-  const sub = VOICES.find((v) => v.provider === other && v.gender === gender)!;
-  return { provider: other, voice: { ...voice, name: sub.name, style: sub.styles[0] } };
+  if (want === "azure" && available.azure) return { provider: "azure", voice };
+  if (!available.soniox) {
+    if (!available.azure) return null;
+    // Soniox のキーがないときは、同じ性別の Azure の声にする
+    const gender = VOICES.find((v) => v.name === voice.name)?.gender ?? "f";
+    const sub = VOICES.find((v) => v.provider === "azure" && v.gender === gender)!;
+    return { provider: "azure", voice: { ...voice, name: sub.name, style: sub.styles[0] } };
+  }
+  const name = SONIOX_FOR[voice.name] ?? voice.name;
+  return { provider: "soniox", voice: { ...voice, name, style: undefined } };
 }
 
 export const ROLE_LABELS: Record<Profile["relationship"]["role"], string> = {

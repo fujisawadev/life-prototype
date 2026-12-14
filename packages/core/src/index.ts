@@ -2,7 +2,7 @@ export * from "./types";
 export * from "./presets";
 export { q, ensureSchema, getSettings, setSetting, userOfCharacter, DEFAULT_SETTINGS, type Settings } from "./db";
 export type { OpeningScene } from "./persona";
-export { buildSystem, buildTurnNote, userCall } from "./persona";
+export { buildSystem, buildTurnNote, userCall, SPEECH_TAGS, stripSpeechTags, speechForTts } from "./persona";
 export {
   startSession,
   reply,

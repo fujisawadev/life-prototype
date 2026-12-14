@@ -1,4 +1,4 @@
-import { resolveVoice, type Profile } from "@cp/core";
+import { resolveVoice, speechForTts, stripSpeechTags, type Profile } from "@cp/core";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
@@ -81,6 +81,7 @@ async function sonioxTts(text: string, voice: Profile["voice"], sampleRate: 1600
 export async function* synth(text: string, voice: Profile["voice"], sampleRate: 16000 | 24000 = 24000) {
   const v = resolveVoice(voice, providers());
   if (!v) throw new Error("音声合成のキーがありません");
-  const body = v.provider === "azure" ? await azureTts(text, v.voice, sampleRate) : await sonioxTts(text, v.voice, sampleRate);
+  // 演技タグは Soniox だけが解釈する。Azure では取り除く
+  const body = v.provider === "azure" ? await azureTts(stripSpeechTags(text), v.voice, sampleRate) : await sonioxTts(speechForTts(text), v.voice, sampleRate);
   yield* evenBytes(body);
 }

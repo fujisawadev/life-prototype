@@ -103,7 +103,7 @@ export async function runTurn(args: {
     if (ev.type === "sentence") {
       sink.onSentence(ev.text, index);
       if (useTts) {
-        pending.push({ text: ev.text, index });
+        pending.push({ text: ev.speech, index });
         nudge();
       }
       index++;

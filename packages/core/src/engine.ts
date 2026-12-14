@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { getSettings, q, userOfCharacter, type Settings } from "./db";
-import { buildOpeningRequest, buildSystem, buildTurnNote, type OpeningScene } from "./persona";
+import { buildOpeningRequest, buildSystem, buildTurnNote, stripSpeechTags, type OpeningScene } from "./persona";
 import type { Character, CharacterState, TurnMetrics } from "./types";
 import { addLifeEvent, heartbeat, jst, listNotes, openRequests, recentLife, selfFacts, soulOf, worldNow, worldOfCharacter } from "./life";
 import { getWeather, weatherText } from "./weather";
@@ -119,7 +119,8 @@ export async function startSession(characterId: string, source: "browser" | "dev
 const SENTENCE_END = /[。！？!?\n]/;
 
 export type ReplyEvent =
-  | { type: "sentence"; text: string; atMs: number }
+  /** text は表示・記録用（演技タグなし）、speech は読み上げ用（演技タグつき） */
+  | { type: "sentence"; text: string; speech: string; atMs: number }
   | { type: "done"; text: string; metrics: TurnMetrics };
 
 async function* streamReply(
@@ -199,17 +200,17 @@ async function* streamReply(
       while ((idx = buf.search(SENTENCE_END)) >= 0) {
         const sentence = buf.slice(0, idx + 1).trim();
         buf = buf.slice(idx + 1);
-        if (sentence) {
+        if (stripSpeechTags(sentence)) {
           if (firstSentenceMs < 0) firstSentenceMs = Date.now() - t0;
-          yield { type: "sentence", text: sentence, atMs: Date.now() - t0 };
+          yield { type: "sentence", text: stripSpeechTags(sentence), speech: sentence, atMs: Date.now() - t0 };
         }
       }
     }
   }
   const rest = buf.trim();
-  if (rest) {
+  if (stripSpeechTags(rest)) {
     if (firstSentenceMs < 0) firstSentenceMs = Date.now() - t0;
-    yield { type: "sentence", text: rest, atMs: Date.now() - t0 };
+    yield { type: "sentence", text: stripSpeechTags(rest), speech: rest, atMs: Date.now() - t0 };
   }
   const final = await stream.finalMessage();
   const u = final.usage;
@@ -228,7 +229,7 @@ async function* streamReply(
     costUsd:
       (u.input_tokens * price[0] + u.output_tokens * price[1] + cacheRead * price[2] + cacheWrite * price[3]) / 1e6,
   };
-  const text = full.trim();
+  const text = stripSpeechTags(full);
   l.history.push({ role: "assistant", text });
   await q(`insert into turns (session_id, role, text, metrics) values ($1, 'assistant', $2, $3)`, [
     sessionId,
