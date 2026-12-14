@@ -66,18 +66,29 @@ function sonioxTts(text: string, voice: Profile["voice"], sampleRate: SampleRate
   }).then((r) => ok(r, "Soniox"));
 }
 
-/** ElevenLabs：声の名前は "el:<voice_id>"。速さ重視の v4 Turbo を既定にする */
+/**
+ * ElevenLabs：声の名前は "el:<voice_id>"。速さ重視の v4 Turbo を既定にする。
+ * 訛り（voice.accent）：
+ * - "katakoto"：1つ前の世代の速いモデルに、言語を指定せずに読ませる。漢字の読みや抑揚が日本語らしくなくなる
+ * - そのほか：v4 の演技タグ [strong X accent] を文の頭に付ける（効き方は声によってばらつく）
+ */
 function elevenTts(text: string, voice: Profile["voice"], sampleRate: SampleRate) {
   const id = voice.name.slice("el:".length);
+  const accent = (voice.accent ?? "").trim();
+  const katakoto = accent === "katakoto";
+  const body: Record<string, unknown> = {
+    model_id: katakoto ? "eleven_flash_v2_5" : process.env.ELEVENLABS_TTS_MODEL || "eleven_v4_turbo",
+    text: (accent && !katakoto ? `[strong ${accent} accent] ` : "") + text.replace(/\[whispering\]/g, "[whispers]"),
+    voice_settings: {
+      speed: speedOf(voice.rate, 0.7, 1.2),
+      ...(voice.stability !== undefined ? { stability: Math.min(1, Math.max(0, voice.stability)) } : {}),
+    },
+  };
+  if (!katakoto) body.language_code = "ja";
   return fetch(`https://api.elevenlabs.io/v1/text-to-speech/${id}/stream?output_format=pcm_${sampleRate}`, {
     method: "POST",
     headers: { "xi-api-key": process.env.ELEVENLABS_API_KEY!, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model_id: process.env.ELEVENLABS_TTS_MODEL || "eleven_v4_turbo",
-      language_code: "ja",
-      text: text.replace(/\[whispering\]/g, "[whispers]"),
-      voice_settings: { speed: speedOf(voice.rate, 0.7, 1.2) },
-    }),
+    body: JSON.stringify(body),
   }).then((r) => ok(r, "ElevenLabs"));
 }
 

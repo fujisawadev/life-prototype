@@ -148,6 +148,27 @@ export async function liveVoiceContext(sessionId: number, characterId: string): 
   };
 }
 
+/**
+ * 保存していない下書きのキャラで、返事を1つ書く（キャラの実験台用）。記憶や暮らしは使わず、人格と話し方だけで書く。
+ * 返すのは読み上げ用の文（演技タグつき）。
+ */
+export async function draftReply(
+  profile: Character["profile"],
+  userName: string,
+  messages: Array<{ role: "user" | "assistant"; text: string }>,
+): Promise<string> {
+  const settings = await getSettings();
+  const system = buildSystem({ profile, userName, callName: userName, facts: [], summaries: [], settings });
+  const res = await ai().messages.create({
+    model: settings.model,
+    max_tokens: 400,
+    thinking: thinkingOff(settings.model),
+    system,
+    messages: messages.map((m) => ({ role: m.role, content: m.text })),
+  });
+  return res.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
+}
+
 /** 音声モデルが聞き取った・話した文を、会話の記録に残す */
 export function recordTurn(sessionId: number, role: "user" | "assistant", text: string): void {
   const t = text.trim();

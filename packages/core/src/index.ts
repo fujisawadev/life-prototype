@@ -10,6 +10,7 @@ export {
   endSession,
   appendLiveHistory,
   liveVoiceContext,
+  draftReply,
   recordTurn,
   isAddressedToMe,
   addTurnMetrics,

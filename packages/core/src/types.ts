@@ -58,6 +58,14 @@ export type Profile = {
     pitch: number;
     /** Nanami のみ：chat / cheerful / customerservice */
     style?: string;
+    /**
+     * 訛り・話しぶり（ElevenLabs の声だけ）。
+     * "katakoto"＝言語を指定せずに読ませる（日本語がカタコトになる）。
+     * それ以外の文字＝その訛りで読ませる（英語で書く。例：French、Kansai、Chinese）。空＝ふつう
+     */
+    accent?: string;
+    /** 声の安定度 0〜1（ElevenLabs の声だけ）。低いほど感情の幅が大きく、ぶれも大きい */
+    stability?: number;
   };
 };
 
