@@ -2,9 +2,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { q, userOfCharacter } from "./db";
 import type { Character, CharacterState } from "./types";
 import { getWeather, weatherText } from "./weather";
-import { appraise, describeInner, describeRelation, loadInner, saveInner, tickBody } from "./inner";
+import { appraise, describeInner, describeRelation, loadInner, saveInner, temperamentOf, tickBody } from "./inner";
 import { DEFAULT_SOUL, SOULS, type Soul, type World } from "./worlds";
-import { userCall } from "./persona";
+import { coreBlock, userCall } from "./persona";
 
 /**
  * キャラの自律（heartbeat）。
@@ -298,7 +298,7 @@ async function runTool(
  * 話しかけたい気持ちが湧く確率（0〜1）。人恋しさ、話したいことの有無、前に話してからの時間で上がる。
  * 夜（23〜7時）は0。値そのものではなく、この確率でサイコロを振って決める。
  */
-export function talkUrge(a: { social: number; valence: number; toTell: number; lastTalkAt?: string; hour: number }): number {
+export function talkUrge(a: { social: number; valence: number; toTell: number; lastTalkAt?: string; hour: number; initiative?: number }): number {
   if (a.hour >= 23 || a.hour < 7) return 0;
   const hours = a.lastTalkAt ? (Date.now() - Date.parse(a.lastTalkAt)) / 3600000 : 24;
   let p = 0.08;
@@ -306,7 +306,8 @@ export function talkUrge(a: { social: number; valence: number; toTell: number; l
   if (a.toTell > 0) p += 0.15 + Math.min(0.1, 0.03 * a.toTell);
   if (hours > 1) p += Math.min(0.2, (hours - 1) * 0.04);
   if (a.valence < -20) p -= 0.05; // 落ち込んでいると少し口数が減る
-  return Math.max(0, Math.min(0.75, p));
+  // 気質：引っぱる子は自分から話しかけやすく、合わせる子は待つ
+  return Math.max(0, Math.min(0.9, p * (a.initiative ?? 1)));
 }
 
 // ---- 起こす ----
@@ -331,7 +332,8 @@ async function heartbeatInner(characterId: string, opts: { force?: boolean }): P
   if (!opts.force && last && (now.getTime() - last.getTime()) / 60000 < MIN_INTERVAL_MIN) return 0;
 
   // 体の層：前に状態が動いてから今までの時間を進める
-  const before = tickBody(await loadInner(characterId), now);
+  const temp = temperamentOf(character.profile);
+  const before = tickBody(await loadInner(characterId), now, {}, temp);
   const [recent, notes, weather, talks, thread, requests] = await Promise.all([
     recentLife(characterId, 20),
     listNotes(characterId),
@@ -352,7 +354,7 @@ async function heartbeatInner(characterId: string, opts: { force?: boolean }): P
   const t = jst(now);
 
   const system = `あなたは「${p.identity.name}」。${p.identity.age}。${p.identity.kind}。${p.identity.background}
-性格：${p.personality.notes || "とくになし"}（やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5）
+${p.core ? `${coreBlock({ ...p.core, lines: [] })}\nひとりで過ごすときも、この性格のままに過ごす。何に目を向けるか、ノートや記録の書きぶり、話しかける言葉に、そのまま出る。` : `性格：${p.personality.notes || "とくになし"}（やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5）`}
 
 # あなたという存在
 ${soul.being}
@@ -381,6 +383,7 @@ ${soul.norms.map((n) => `- ${n}`).join("\n")}
     toTell: notes.filter((n) => n.kind === "to_tell").length,
     lastTalkAt: thread[0]?.created_at,
     hour: t.hour,
+    initiative: temp.initiative,
   });
   const urgeRoll = Math.random();
   const urgeFelt = urge > 0 && urgeRoll < urge;
@@ -473,7 +476,7 @@ ${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけ
     notes: done.filter((e) => e.kind === "note").length,
     actions: effort.length,
     rested: effort.length === 0 && done.some((e) => e.kind === "rest"),
-  });
+  }, temp);
   const felt = await appraise({
     name: character.name,
     profile: p,

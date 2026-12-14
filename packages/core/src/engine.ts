@@ -2,12 +2,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { getSettings, q, userOfCharacter, type Settings } from "./db";
-import { buildOpeningRequest, buildSystem, buildTurnNote, stripSpeechTags, type OpeningScene } from "./persona";
+import { buildOpeningRequest, buildSystem, buildTurnNote, coreBlock, stripSpeechTags, type OpeningScene } from "./persona";
 import type { Character, CharacterState, TurnMetrics } from "./types";
 import { VOICES } from "./presets";
 import { addLifeEvent, heartbeat, jst, listNotes, openRequests, recentLife, selfFacts, soulOf, worldNow, worldOfCharacter } from "./life";
 import { getWeather, weatherText } from "./weather";
-import { appraise, describeInner, describeRelation, loadInner, saveInner, tickBody } from "./inner";
+import { appraise, describeInner, describeRelation, loadInner, saveInner, temperamentOf, tickBody } from "./inner";
 
 let client: Anthropic | undefined;
 const ai = () => (client ??= new Anthropic());
@@ -438,7 +438,7 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
     messages: [
       {
         role: "user",
-        content: `あなたは会話の記録係です。次は「${ctx.character.name}」と相手の会話です。現在時刻は ${jst(new Date()).label}（日本時間、${new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ")}）。すでに覚えている事実は次のとおりです。重複する事実は出さないでください。\n\n# すでに覚えている事実（相手について）\n${ctx.facts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# キャラがすでに自分について言ったこと\n${ctx.selfFacts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# 話したいことリスト（番号つき）\n${ctx.notes.filter((n) => n.kind === "to_tell").map((n) => `- (${n.id}) ${n.title}`).join("\n") || "- なし"}\n\n# 会話前のキャラの気分\n${ctx.character.state.mood ? `${ctx.character.state.mood.label}（${ctx.character.state.mood.why}）` : "ふつう"}\n\n# 会話\n${transcript}`,
+        content: `あなたは会話の記録係です。次は「${ctx.character.name}」と相手の会話です。${ctx.character.profile.core ? `\n\n# ${ctx.character.name}の性格（日記と「自分について言ったこと」は、この性格・口調のままに書く）\n${coreBlock({ ...ctx.character.profile.core, lines: [] })}\n\n` : ""}現在時刻は ${jst(new Date()).label}（日本時間、${new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ")}）。すでに覚えている事実は次のとおりです。重複する事実は出さないでください。\n\n# すでに覚えている事実（相手について）\n${ctx.facts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# キャラがすでに自分について言ったこと\n${ctx.selfFacts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# 話したいことリスト（番号つき）\n${ctx.notes.filter((n) => n.kind === "to_tell").map((n) => `- (${n.id}) ${n.title}`).join("\n") || "- なし"}\n\n# 会話前のキャラの気分\n${ctx.character.state.mood ? `${ctx.character.state.mood.label}（${ctx.character.state.mood.why}）` : "ふつう"}\n\n# 会話\n${transcript}`,
       },
     ],
   });
@@ -499,7 +499,7 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
     JSON.stringify({ talkDays, lastTalkedAt: nowW.toISOString(), totalTurns: (fresh.totalTurns ?? 0) + userTurns }),
   ]);
   // 体の層：会話した分だけ人恋しさが満たされ、少し疲れる。心の層：会話をどう受け止めたか
-  const inner = tickBody(await loadInner(cid), nowW, { talkTurns: userTurns });
+  const inner = tickBody(await loadInner(cid), nowW, { talkTurns: userTurns }, temperamentOf(ctx.character.profile));
   const felt = await appraise({
     name: ctx.character.name,
     profile: ctx.character.profile,

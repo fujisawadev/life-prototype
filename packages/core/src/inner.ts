@@ -4,6 +4,7 @@ import { z } from "zod";
 import { q } from "./db";
 import type { Profile } from "./types";
 import type { Soul } from "./worlds";
+import { coreBlock } from "./persona";
 
 /**
  * キャラの内側の状態と、それを自動で動かす仕組み。
@@ -50,8 +51,42 @@ export const DEFAULT_INNER = (): Inner => ({
   updatedAt: new Date().toISOString(),
 });
 
-/** 平常値（心はここへゆっくり戻る） */
-const BASE = { valence: 10, arousal: 40 };
+/**
+ * 気質：性格の芯が、内側の「動き方」を決める（性格を、返事の口調だけにしないため）。
+ * - 明るい⇔暗い：気分が戻っていく先（平常値）と、ふだんの高ぶり
+ * - 落ち着いている⇔揺れやすい：出来事で気分が動く大きさと、戻る速さ
+ * - 温かい⇔冷たい：人恋しさのたまりやすさ
+ * - 引っぱる⇔合わせる：自分から話しかけたくなる強さ
+ * 芯のないキャラは、これまでと同じ値になる。
+ */
+export type Temperament = {
+  /** 気分の平常値（-100〜100）。心はここへ戻る */
+  baseValence: number;
+  /** 高ぶりの平常値（0〜100） */
+  baseArousal: number;
+  /** 出来事で気分が動く大きさ（1 がふつう） */
+  reactivity: number;
+  /** 気分が平常値へ戻る速さ（1時間あたりの割合） */
+  recovery: number;
+  /** 人恋しさがたまる速さ（起きている間、1時間あたり） */
+  socialRate: number;
+  /** 自分から話しかけたくなる強さ（1 がふつう） */
+  initiative: number;
+};
+export function temperamentOf(profile?: Profile): Temperament {
+  const a = profile?.core?.axes;
+  const c = (v: number | undefined) => Math.max(-3, Math.min(3, Math.round(v ?? 0)));
+  const bright = c(a?.bright), steady = c(a?.steady), warm = c(a?.warm), lead = c(a?.lead);
+  return {
+    baseValence: 10 + 15 * bright, // 暗すぎる -35 〜 明るすぎる +55
+    baseArousal: 40 + 6 * bright - 4 * steady,
+    reactivity: 1 - 0.25 * steady, // 落ち着きすぎ 0.25 〜 揺れすぎ 1.75
+    recovery: 0.06 * (steady < 0 ? 1 - 0.5 * steady : 1), // 揺れやすい子は、戻るのも速い（すねて、すぐけろっとする）
+    socialRate: 2.5 * (1 + 0.2 * warm),
+    initiative: Math.max(0.25, 1 + 0.25 * lead),
+  };
+}
+const DEFAULT_TEMPERAMENT = temperamentOf();
 
 const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, Math.round(v)));
 const jstHour = (t: number) => new Date(t + 9 * 3600 * 1000).getUTCHours();
@@ -66,7 +101,7 @@ export type Acts = { searches?: number; notes?: number; actions?: number; talkTu
  * 体に近い層：時間と行動で状態を動かす（規則）。
  * from〜to の経過を10分刻みで進め、最後に行動の効果を足す。
  */
-export function tickBody(inner: Inner, to: Date, acts: Acts = {}): Inner {
+export function tickBody(inner: Inner, to: Date, acts: Acts = {}, temp: Temperament = DEFAULT_TEMPERAMENT): Inner {
   const next: Inner = structuredClone(inner);
   const from = Date.parse(inner.updatedAt);
   const end = to.getTime();
@@ -80,11 +115,11 @@ export function tickBody(inner: Inner, to: Date, acts: Acts = {}): Inner {
       next.mind.arousal += (15 - next.mind.arousal) * 0.25 * h;
     } else {
       next.body.energy -= 2.5 * h;
-      next.body.social += 2.5 * h;
-      next.mind.arousal += (BASE.arousal - next.mind.arousal) * 0.15 * h;
+      next.body.social += temp.socialRate * h;
+      next.mind.arousal += (temp.baseArousal - next.mind.arousal) * 0.15 * h;
     }
     next.body.curiosity += 3.5 * h;
-    next.mind.valence += (BASE.valence - next.mind.valence) * 0.06 * h;
+    next.mind.valence += (temp.baseValence - next.mind.valence) * temp.recovery * h;
   }
   next.body.curiosity -= 14 * (acts.searches ?? 0) + 4 * (acts.notes ?? 0);
   next.body.energy -= 3 * (acts.actions ?? 0) + 1.5 * (acts.talkTurns ?? 0);
@@ -182,7 +217,7 @@ export async function appraise(args: {
 
 # ${args.name}
 - ${p.identity.age}。${p.identity.kind}。${p.identity.background}
-- 性格：${p.personality.notes}（やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5）
+${p.core ? coreBlock({ ...p.core, lines: [] }) : `- 性格：${p.personality.notes}（やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5）`}
 - 存在：${args.soul.being}
 - 欲求：${args.soul.drives.join("／")}
 
@@ -196,7 +231,7 @@ ${args.happened}
 # 決め方
 - 人や生き物がそうであるように、正直に受け止める。うれしいことも、つまらない、むっとする、さびしい、しょんぼりすることも、そのまま起きてよい。
 - 今の状態（元気がない、人恋しい、など）は受け止め方に影響する。同じ出来事でも、疲れていれば響き方が違う。
-- 1回の出来事で大きく動かしすぎない。性格に合った動き方にする。
+- この子の性格のままに受け止める（暗い子は良いことにも水を差し、冷たい子は相手のことであまり動かず、揺れやすい子は小さなことで大きく動く）。変化の大きさは、ふつうの人ならどれくらいか、で答える。この子の揺れやすさは、あとで仕組みが掛け合わせる。
 ${args.withUser ? "- 関係（信頼・親しみ・安心）は、この会話で相手がどう接してくれたかで動かす。会話に来たかどうかではなく、中身で決める。" : "- 相手との会話はなかったので、関係の変化はすべて0にする。"}`;
   const res = await ai().messages.parse({
     model: APPRAISAL_MODEL,
@@ -208,8 +243,10 @@ ${args.withUser ? "- 関係（信頼・親しみ・安心）は、この会話�
   if (!a) return undefined;
   const lim = (v: number, m: number) => Math.max(-m, Math.min(m, v || 0));
   const next: Inner = structuredClone(inner);
-  next.mind.valence = clamp(next.mind.valence + lim(a.valenceDelta, 30), -100, 100);
-  next.mind.arousal = clamp(next.mind.arousal + lim(a.arousalDelta, 30));
+  // 気質：揺れやすい子は大きく、落ち着いた子は小さく動く
+  const temp = temperamentOf(p);
+  next.mind.valence = clamp(next.mind.valence + lim(a.valenceDelta, 30) * temp.reactivity, -100, 100);
+  next.mind.arousal = clamp(next.mind.arousal + lim(a.arousalDelta, 30) * temp.reactivity);
   next.mind.label = a.label;
   next.mind.why = a.why;
   if (args.withUser) {
