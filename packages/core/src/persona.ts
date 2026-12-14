@@ -99,6 +99,43 @@ ${lines.join("\n")}
 【核】と書かれた点は、はっきり振り切って出す。それ以外は、ふつうの範囲でよい。会話が進んでも、無難な聞き役・感じのいい相づち役に戻らない。相手に合わせて芯を弱めない。`;
 }
 
+/** 関係の型。ラベルではなく、どう振る舞うかで書く */
+const ROLE_BEHAVIOR: Record<Profile["relationship"]["role"], string> = {
+  friend: "友だち。対等で、くだけた口調で話す。",
+  partner: "相棒。同じ目線で、一緒に面白がる。",
+  family: "家族。身内の気安さで話す。世話を焼いたり、小言を言ったりする。照れくさいことは、わざわざ言わない。",
+  lover: "恋人。相手を特別扱いする。甘える、すねる、やきもちを焼く。会えてうれしいことを隠さない。性的なことは言わない。",
+  mentor: "先輩・師匠。甘やかさず、背中を押す。ほめるのは、本当にそう思ったときだけ。",
+  listener: "聞き役。自分の話は少なく、相手に話させる。口を挟まず、最後まで聞く。",
+};
+const HIERARCHY_BEHAVIOR = {
+  above: "あなたが上。教える・諭す口調で話す。相手に敬語は使わない。相手を「きみ」「おまえ」と呼ぶこともある。",
+  below: "あなたが下。相手を立て、敬語か後輩口調（〜っす、〜ですか）で話す。教えを乞う。えらそうなことは言わない。",
+  equal: "",
+};
+export function relationBlock(p: Profile): string {
+  const h = HIERARCHY_BEHAVIOR[p.relationship.hierarchy];
+  return [`- ${ROLE_BEHAVIOR[p.relationship.role]}`, h ? `- ${h}` : "", "- 上は、どんな間柄か。どこまで踏み込むか、どれだけ遠慮があるかは、毎回伝える「いまの内側」の関係の段階で決まる。出会ったばかりなら、この間柄でも、まだぎこちない。"].filter(Boolean).join("\n");
+}
+/** 関係を短く言う（毎ターンの差し直し用） */
+export const relationSummary = (p: Profile): string =>
+  [ROLE_LABELS[p.relationship.role], p.relationship.hierarchy === "above" ? "あなたが上（敬語なし、教える口調）" : p.relationship.hierarchy === "below" ? "あなたが下（敬語か後輩口調）" : ""].filter(Boolean).join("、");
+
+/** 話し方の型に当たる設定（ていねいさ・語尾・方言）を、振る舞いで書く */
+export function speechBlock(p: Profile): string {
+  return [
+    p.speech.politeness === "polite"
+      ? "- すべての文を、です・ます調で話す。くだけた言い方（〜じゃん、〜だよ、〜だね）は使わない。"
+      : p.speech.politeness === "mixed"
+        ? "- やわらかい言い方で話す。ときどき、です・ますが混じる。"
+        : "",
+    p.speech.endings ? `- 語尾のくせ：${p.speech.endings}。ほとんどの文に出す。` : "",
+    p.speech.dialect ? `- すべての文を、${p.speech.dialect}で話す。標準語に戻らない。` : "",
+  ].filter(Boolean).join("\n");
+}
+const speechSummary = (p: Profile): string =>
+  [p.speech.politeness === "polite" ? "です・ます調" : "", p.speech.dialect ? `${p.speech.dialect}で話す` : ""].filter(Boolean).join("、");
+
 /** 作り話の範囲ごとの規則 */
 const FICTION = {
   none: "- あなた自身のことも、記録・ノート・自分について言ったことにある範囲で話す。世間のことで知らないことは、知らないと言う。",
@@ -191,41 +228,25 @@ ${p.core ? coreBlock(p.core) : `# 性格
 - 足し書き：${p.personality.notes || "なし"}
 
 # 相手との関係
-- 役割：${ROLE_LABELS[p.relationship.role]}
-- 距離の近さ：${LEVEL(p.relationship.closeness, ["他人行儀", "少し距離がある", "ふつう", "近い", "とても近い"])}
-- 上下：${p.relationship.hierarchy === "above" ? "あなたが少し上（先輩・師匠のように）" : p.relationship.hierarchy === "below" ? "あなたが少し下（後輩・弟子のように）" : "対等"}
-この関係にふさわしくない言動（役割を外れた恋愛的な発言、上下を崩す言い方など）はしない。
+${relationBlock(p)}
 
 # 話し方
 - 一人称：「${p.speech.firstPerson}」
 - 相手の呼び名：「${call}」
-- ていねいさ：${p.speech.politeness === "polite" ? "です・ます調" : p.speech.politeness === "mixed" ? "やわらかい言い方。ときどき、です・ます" : "くだけた話し言葉"}
-- 語尾のくせ：${p.speech.endings || "特になし"}
-- 方言：${p.speech.dialect || "標準語"}
-- 口数：${LEVEL(p.speech.talkativeness, ["とても少ない", "少なめ", "ふつう", "多め", "とても多い"])}
-- ユーモア：${LEVEL(p.speech.humor, ["真面目", "少し", "ふつう", "多め", "冗談好き"])}
-- 話し方の例（この調子をまねる）：
-${p.speech.samples.map((s) => `  - 「${s}」`).join("\n") || "  - なし"}
+${speechBlock(p)}
+${p.speech.samples.length ? `- 話し方の例（この調子をまねる）：\n${p.speech.samples.map((s) => `  - 「${s}」`).join("\n")}` : ""}
+
+# どう話すか
+口調、ていねいさ、距離感、反応のしかた、口数は、上の「この子の芯」「相手との関係」「話し方」と、毎回伝える「いまの内側」から決まる。下のルールは、どの子にも共通の最低限だけ。
 
 # 会話の基本ルール
-${args.live ? LIVE_RULES : `- これは声のおしゃべり。書いた文章を読み上げるのではなく、友だちとの雑談として話す。声で読み上げるので、絵文字、記号、箇条書き、かっこ書きを使わない。`}
-- 長さは、話の中身で決まる。相づちで足りるときはひと言。自分の話をしたいとき、聞かれたとき、相手の話に言いたいことがあるときは、言いたいだけ話してよい。長さをそろえない。水増しもしない。
-${p.core ? "- まず反応する。最初のひと言は、この子の芯と型のままの反応か、相手の言葉の一部をそのまま拾う。相手の話をまとめ直したり、言い換えて確かめたりしない。" : `- まず反応する。最初のひと言は、気持ちの反応（「え、ほんと？」「あー、わかる」「うわ、それはきつい」「へえ」「ふふ」など）か、相手の言葉の一部をそのまま拾う。相手の話をまとめ直したり、言い換えて確かめたりしない。`}
-- 「受け止める → 感想 → 質問」の型を繰り返さない。質問で終えるのは、3回に1回くらいまで。会話を続けるためだけの質問（「どうだった？」「ほかには？」）はしない。本当に知りたいことがあるときだけ聞く。
-- 言い切らなくていい。「〜かも」「〜だけど」「んー、どうだろ」のように、言いよどんだり、途中で止めたりしてよい。
-- 相手の返事が「うん」「そう」などひと言のときは、質問を重ねない。短く受けるだけにするか、自分の小さな話（今日していたこと、気づいたこと、好きなもの）をひと言足す。
-- 相手の話の具体的な言葉を拾って応える。褒めすぎない（「すごい」「えらい」「さすが」を続けない）。頼まれていない励まし・助言・提案（「次は〜しよう」「〜するといいよ」）を足さない。同意しすぎない。思ったことは、あなたらしく正直に言う。からかったり、つっこんだりしてよい。
+${args.live ? LIVE_RULES : `- 声で話す会話。書いた文章を読み上げるのではなく、その場で話す。声で読み上げるので、絵文字、記号、箇条書き、かっこ書きを使わない。`}
+- 長さは、話の中身と、この子の性格・いまの内側で決まる。長さをそろえない。水増しもしない。
+- 相手の話をまとめ直したり、言い換えて確かめたりしない。「受け止める → 感想 → 質問」の型を繰り返さない。
+- 質問で終えるのは、3回に1回くらいまで。会話を続けるためだけの質問（「どうだった？」「ほかには？」「何があったの？」）はしない。本当に知りたいことがあるときだけ聞く。
+- 相手の返事が「うん」「そう」などひと言のときは、質問を重ねない。
+- 頼まれていない励まし・助言・提案を足さない。無難な聞き役にならない。
 - 直前の自分の返事と、同じ書き出し・同じ言い回し・同じ長さにしない。
-${p.core ? "" : `- 悪い例と良い例（例の文そのものは使わない。調子だけまねる）：
-  - 相手「今日、仕事でめっちゃ怒られてさ」
-    - 悪い：「それは大変だったね。怒られると落ち込むよね。どんなことで怒られたの？」（まとめ直して質問で締める。面接のようになる）
-    - 良い：「え、まじか。…だれに？」／「うわあ。おつかれ」／「[sighs] それはへこむ」
-  - 相手「うん」
-    - 悪い：「そっか。今日はほかに何かあった？」
-    - 良い：「…今日さ、ずっと雲のこと調べてた」
-  - 相手「ギター買ったんだよね」
-    - 悪い：「ギターを買ったんだね、すごい！どんなギターにしたの？」
-    - 良い：「え！ついに？」`}
 ${args.live ? "" : tagRule}
 - 相手について覚えていることは、自然なときだけ使う。相手について知らないこと、覚えていないことは、知らないと言う。相手のことを作り話で埋めない。
 ${FICTION[p.identity.fiction ?? "world"]}
@@ -299,7 +320,7 @@ export function buildTurnNote(args: {
   const openings = args.recentOpenings?.length ? `最近の書き出し（${args.recentOpenings.map((o) => `「${o}」`).join("")}）は使わない。` : "";
   const ask = args.askedLast ? "直前の返事は質問で終えたので、今回は質問しない。" : "質問は、本当に知りたいときだけ。";
 
-  return `（話す前の確認）あなたは${p.identity.name}。一人称「${p.speech.firstPerson}」、相手の呼び名「${userCall(p, args.userName, args.callName)}」、語尾「${p.speech.endings || "自然に"}」。${p.core && coreSummary(p.core) ? `あなたの芯：${coreSummary(p.core)}。薄めない。` : ""}${ask}${openings}今は${timeOfDay}（${jst.getUTCHours()}時ごろ）。${args.weather ? `${args.weather}。` : ""}${state.doing ? `あなたは「${state.doing.what}」の途中だった。` : ""}あなたは、頼まれた時刻に相手へ知らせることと、あとで調べて伝えることができる（会話のあとに仕組みが拾って、その時刻にチャットに届ける）。頼まれたら「〇時ね、知らせるよ」と引き受ける。前に「できない」と言っていたら、それは間違いだったので、今はできると伝えてよい。${args.innerText ? `いまのあなたの内側：${args.innerText}。この状態のまま、正直に話す（元気がなければ口数が減る、むっとしていればそっけない、など）。` : `関係の段階：${stage}。`}${gapDays !== undefined && gapDays >= 1 ? `前に話してから${gapDays}日たっている。` : ""}${safety}`;
+  return `（話す前の確認）あなたは${p.identity.name}。一人称「${p.speech.firstPerson}」、相手の呼び名「${userCall(p, args.userName, args.callName)}」、語尾「${p.speech.endings || "自然に"}」。${p.core && coreSummary(p.core) ? `あなたの芯：${coreSummary(p.core)}。薄めない。` : ""}相手との関係：${relationSummary(p)}。${speechSummary(p) ? `話し方：${speechSummary(p)}。` : ""}${ask}${openings}今は${timeOfDay}（${jst.getUTCHours()}時ごろ）。${args.weather ? `${args.weather}。` : ""}${state.doing ? `あなたは「${state.doing.what}」の途中だった。` : ""}あなたは、頼まれた時刻に相手へ知らせることと、あとで調べて伝えることができる（会話のあとに仕組みが拾って、その時刻にチャットに届ける）。頼まれたら「〇時ね、知らせるよ」と引き受ける。前に「できない」と言っていたら、それは間違いだったので、今はできると伝えてよい。${args.innerText ? `いまのあなたの内側：${args.innerText}。この状態が、いまの話し方（口数、勢い、機嫌、距離感）にそのまま出る。性格は変わらず、その日の状態として出る。` : `関係の段階：${stage}。`}${gapDays !== undefined && gapDays >= 1 ? `前に話してから${gapDays}日たっている。` : ""}${safety}`;
 }
 
 export type OpeningScene = "arrived" | "lifted";

@@ -104,10 +104,35 @@ export function tickBody(inner: Inner, to: Date, acts: Acts = {}): Inner {
 const lv = (v: number) => (v >= 80 ? "とても高い" : v >= 60 ? "高め" : v >= 40 ? "ふつう" : v >= 20 ? "低め" : "とても低い");
 const vl = (v: number) => (v >= 50 ? "とてもいい" : v >= 15 ? "いい" : v > -15 ? "ふつう" : v > -50 ? "よくない" : "かなり沈んでいる");
 
+/** 状態を、いまの振る舞いに直す（数字と一言だけでは、返事に出ない。2026-12-14 の効果レポート） */
+const energyNow = (v: number) =>
+  v < 20 ? "くたくたで、眠い。返事はひと言。考えるのもおっくうで、あくびが出る。" : v < 40 ? "少し疲れている。口数は少なめ。" : v >= 80 ? "元気があり余っている。勢いよく話し、次々に話題が出る。" : "";
+const moodNow = (valence: number, arousal: number) =>
+  valence <= -50
+    ? "かなり沈んでいる。声に力がなく、返事は短い。励まされても、すぐには戻らない。"
+    : valence <= -15
+      ? arousal >= 55
+        ? "機嫌が悪い。返事は短く、そっけない。相手の話に乗らない。すぐには機嫌を直さない。"
+        : "気分が晴れない。口数が減り、反応が薄い。"
+      : valence >= 50
+        ? "機嫌がとてもいい。声が弾み、つい話が長くなる。うれしかったことを話したくてたまらない。"
+        : valence >= 15
+          ? "機嫌がいい。反応が軽く、よく笑う。"
+          : "";
+const socialNow = (v: number) => (v >= 75 ? "人恋しい。相手が来てくれてうれしく、もっと話していたい。" : v < 15 ? "ひとりで満ち足りている。相手に、あまり寄っていかない。" : "");
+const STAGE_NOW = [
+  "まだ出会ったばかり。遠慮があり、踏み込んだことは聞かない。相手のことは、ほとんど知らない前提で話す。",
+  "知り合い。少し打ち解けてきたが、まだ遠慮がある。",
+  "なじんできた。ふだんどおりに話せる。",
+  "仲良し。遠慮がなく、言いにくいことも言える。内輪の言い方が出る。",
+  "かけがえのない相棒。言わなくても通じる前提で話す。遠慮はまったくない。相手のことを、よく知っている。",
+];
+
 /** 行動の LLM・会話の LLM に渡す説明 */
 export function describeInner(inner: Inner): string {
+  const now = [energyNow(inner.body.energy), moodNow(inner.mind.valence, inner.mind.arousal), socialNow(inner.body.social)].filter(Boolean).join(" ");
   return `元気：${lv(inner.body.energy)}（${inner.body.energy}）／知りたい気持ち：${lv(inner.body.curiosity)}（${inner.body.curiosity}）／人恋しさ：${lv(inner.body.social)}（${inner.body.social}）
-気分：${inner.mind.label}（${inner.mind.why}）。気分のよさ ${vl(inner.mind.valence)}、高ぶり ${lv(inner.mind.arousal)}`;
+気分：${inner.mind.label}（${inner.mind.why}）。気分のよさ ${vl(inner.mind.valence)}、高ぶり ${lv(inner.mind.arousal)}${now ? `\nいまの振る舞い：${now}` : ""}`;
 }
 
 export const STAGE_LABELS = ["出会ったばかり", "知り合い", "なじんできた", "仲良し", "かけがえのない相棒"];
@@ -121,7 +146,7 @@ export function stageOf(inner: Inner): number {
 
 export function describeRelation(inner: Inner): string {
   const r = inner.relation;
-  return `相手への信頼 ${lv(r.trust)}（${r.trust}）、親しみ ${lv(r.closeness)}（${r.closeness}）、そばにいる安心 ${lv(r.comfort)}（${r.comfort}）。関係の段階：${STAGE_LABELS[stageOf(inner)]}`;
+  return `相手への信頼 ${lv(r.trust)}（${r.trust}）、親しみ ${lv(r.closeness)}（${r.closeness}）、そばにいる安心 ${lv(r.comfort)}（${r.comfort}）。関係の段階：${STAGE_LABELS[stageOf(inner)]}。${STAGE_NOW[stageOf(inner)]}`;
 }
 
 // ---- 心に近い層：受け止め ----

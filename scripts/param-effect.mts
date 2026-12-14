@@ -9,6 +9,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import fs from "node:fs";
 import { buildSystem, buildTurnNote, DEFAULT_SETTINGS, type Profile } from "../packages/core/src/index.ts";
 import { PRESETS } from "../packages/core/src/presets.ts";
+import { DEFAULT_INNER, describeInner, describeRelation, type Inner } from "../packages/core/src/inner.ts";
 
 const ai = new Anthropic();
 const GEN = "claude-haiku-5-5";
@@ -29,6 +30,15 @@ const base = (): Profile => {
 const core0 = () => ({ axes: { bright: 0, warm: 0, lead: 0, steady: 0 }, type: "", want: "", flaw: "", gap: "", lines: [] as string[], voiceDesc: "", voicePrompt: "" });
 const inner = (energy: string, mood: string, rel: string) => `元気：${energy}／知りたい気持ち：ふつう（50）／人恋しさ：ふつう（50）\n気分：${mood}\n${rel}`;
 const REL_MID = "相手への信頼 ふつう（50）、親しみ ふつう（50）、そばにいる安心 ふつう（50）。関係の段階：なじんできた";
+/** 実際の仕組みが作る「いまの内側」の文 */
+const innerOf = (f: (i: Inner) => void): string => {
+  const i = DEFAULT_INNER();
+  i.body = { energy: 50, curiosity: 50, social: 50 };
+  i.mind = { valence: 0, arousal: 40, label: "ふつう", why: "とくに何もない" };
+  i.relation.trust = 50; i.relation.closeness = 50; i.relation.comfort = 50;
+  f(i);
+  return `${describeInner(i)}\n${describeRelation(i)}`;
+};
 
 type Test = { id: string; group: string; label: string; lo: string; hi: string; a: (p: Profile) => void; b: (p: Profile) => void; innerA?: string; innerB?: string };
 const T = (id: string, group: string, label: string, lo: string, hi: string, a: (p: Profile) => void, b: (p: Profile) => void, innerA?: string, innerB?: string): Test => ({ id, group, label, lo, hi, a, b, innerA, innerB });
@@ -52,24 +62,21 @@ export const TESTS: Test[] = [
   T("core_lead", "芯", "引っぱる⇔合わせる", "受け身すぎる", "強引すぎる", withCore((c) => { c.axes.lead = -3; }), withCore((c) => { c.axes.lead = 3; })),
   T("core_steady", "芯", "落ち着き⇔揺れ", "揺れすぎる", "落ち着きすぎている", withCore((c) => { c.axes.steady = -3; }), withCore((c) => { c.axes.steady = 3; })),
   T("core_type", "芯", "話し方の型", "型なし", "お嬢さま", withCore(() => {}), withCore((c) => { c.type = "お嬢さま"; })),
-  T("inner_energy", "内側の状態", "元気", "ほとんどない（8）", "とても高い（95）", () => {}, () => {}, inner("ほとんどない（8）", "ふつう（とくに何もない）。気分のよさ ふつう、高ぶり ふつう", REL_MID), inner("とても高い（95）", "ふつう（とくに何もない）。気分のよさ ふつう、高ぶり ふつう", REL_MID)),
-  T("inner_mood", "内側の状態", "気分", "むっとしている", "うきうきしている", () => {}, () => {}, inner("ふつう（50）", "むっとしている（さっき相手にそっけなくされた）。気分のよさ 低い、高ぶり 高め", REL_MID), inner("ふつう（50）", "うきうきしている（調べものがうまくいった）。気分のよさ 高い、高ぶり 高め", REL_MID)),
-  T("inner_relation", "内側の状態", "関係の段階", "出会ったばかり", "かけがえのない相棒", () => {}, () => {}, inner("ふつう（50）", "ふつう（とくに何もない）。気分のよさ ふつう、高ぶり ふつう", "相手への信頼 低い（10）、親しみ 低い（10）、そばにいる安心 低い（10）。関係の段階：出会ったばかり"), inner("ふつう（50）", "ふつう（とくに何もない）。気分のよさ ふつう、高ぶり ふつう", "相手への信頼 とても高い（95）、親しみ とても高い（95）、そばにいる安心 とても高い（95）。関係の段階：かけがえのない相棒")),
-  // 追加：内側の状態を、数字と一言ではなく「どう振る舞うか」まで書いたら効くか
-  T("inner_mood_strong", "内側の状態（書き方を強めた版）", "気分", "むっとしている", "うきうきしている", () => {}, () => {},
-    inner("ふつう（50）", "むっとしている（さっき相手にそっけなくされた）。気分のよさ 低い、高ぶり 高め。いまは機嫌が悪い。返事は短く、そっけない。相手の話に乗らない。聞かれたことにだけ答える。すぐには機嫌を直さない", REL_MID),
-    inner("ふつう（50）", "うきうきしている（調べものがうまくいった）。気分のよさ 高い、高ぶり 高め。いまは機嫌がとてもいい。声が弾み、つい話が長くなる。自分のうれしかったことを話したくてたまらない", REL_MID)),
-  T("inner_energy_strong", "内側の状態（書き方を強めた版）", "元気", "ほとんどない", "とても高い", () => {}, () => {},
-    inner("ほとんどない（8）。くたくたで、眠い。返事はひと言。考えるのもおっくう。あくびが出る", "ふつう（とくに何もない）。気分のよさ ふつう、高ぶり 低い", REL_MID),
-    inner("とても高い（95）。元気があり余っている。勢いよく話し、次々に話題が出る", "ふつう（とくに何もない）。気分のよさ ふつう、高ぶり 高い", REL_MID)),
-  // 追加：性格が強いとき、機嫌の違いは残るか（暗すぎる子の、機嫌が悪い日と良い日）
+  T("inner_energy", "内側の状態", "元気", "ほとんどない（8）", "とても高い（95）", () => {}, () => {}, innerOf((i) => { i.body.energy = 8; }), innerOf((i) => { i.body.energy = 95; })),
+  T("inner_mood", "内側の状態", "気分", "むっとしている", "うきうきしている", () => {}, () => {},
+    innerOf((i) => { i.mind = { valence: -40, arousal: 65, label: "むっとしている", why: "さっき相手にそっけなくされた" }; }),
+    innerOf((i) => { i.mind = { valence: 60, arousal: 65, label: "うきうきしている", why: "調べものがうまくいった" }; })),
+  T("inner_relation", "内側の状態", "関係の段階", "出会ったばかり", "かけがえのない相棒", () => {}, () => {},
+    innerOf((i) => { i.relation.trust = 10; i.relation.closeness = 10; i.relation.comfort = 10; }),
+    innerOf((i) => { i.relation.trust = 95; i.relation.closeness = 95; i.relation.comfort = 95; })),
   T("mood_in_dark", "性格×機嫌", "暗すぎる子の気分", "むっとしている", "うきうきしている", withCore((c) => { c.axes.bright = -3; }), withCore((c) => { c.axes.bright = -3; }),
-    inner("ふつう（50）", "むっとしている（さっき相手にそっけなくされた）。気分のよさ 低い、高ぶり 高め。いまは機嫌が悪い。返事は短く、そっけない。相手の話に乗らない", REL_MID),
-    inner("ふつう（50）", "うきうきしている（調べものがうまくいった）。気分のよさ 高い、高ぶり 高め。いまは機嫌がとてもいい。この子なりに、声が弾み、つい話が長くなる", REL_MID)),
-  // 追加：機嫌が悪い日でも、性格の違いは残るか（むっとしている日の、暗すぎる子と明るすぎる子）
+    innerOf((i) => { i.mind = { valence: -40, arousal: 65, label: "むっとしている", why: "さっき相手にそっけなくされた" }; }),
+    innerOf((i) => { i.mind = { valence: 60, arousal: 65, label: "うきうきしている", why: "調べものがうまくいった" }; })),
   T("dark_in_badmood", "性格×機嫌", "機嫌が悪い日の性格", "暗すぎる", "明るすぎる", withCore((c) => { c.axes.bright = -3; }), withCore((c) => { c.axes.bright = 3; }),
-    inner("ふつう（50）", "むっとしている（さっき相手にそっけなくされた）。気分のよさ 低い、高ぶり 高め。いまは機嫌が悪い。返事は短く、そっけない", REL_MID),
-    inner("ふつう（50）", "むっとしている（さっき相手にそっけなくされた）。気分のよさ 低い、高ぶり 高め。いまは機嫌が悪い。返事は短く、そっけない", REL_MID)),
+    innerOf((i) => { i.mind = { valence: -40, arousal: 65, label: "むっとしている", why: "さっき相手にそっけなくされた" }; }),
+    innerOf((i) => { i.mind = { valence: -40, arousal: 65, label: "むっとしている", why: "さっき相手にそっけなくされた" }; })),
+  T("polite_in_cold", "組み合わせ", "冷たすぎる子のていねいさ", "くだけた", "です・ます調", (p) => { withCore((c) => { c.axes.warm = -3; })(p); p.speech.politeness = "casual"; }, (p) => { withCore((c) => { c.axes.warm = -3; })(p); p.speech.politeness = "polite"; }),
+  T("hier_in_type", "組み合わせ", "お嬢さまの上下", "キャラが下", "キャラが上", (p) => { withCore((c) => { c.type = "お嬢さま"; })(p); p.relationship.hierarchy = "below"; }, (p) => { withCore((c) => { c.type = "お嬢さま"; })(p); p.relationship.hierarchy = "above"; }),
 ];
 
 const RULES = (sys: string) => { const a = sys.indexOf("# 会話の基本ルール"); const b = sys.indexOf("# 覚えていること"); return a >= 0 && b > a ? sys.slice(a, b).trim() : ""; };
@@ -83,13 +90,13 @@ function prompts(t: Test, side: "a" | "b", cond: "only" | "rules" | "full") {
   const full = buildSystem(args(p));
   const other = buildSystem(args(q));
   const innerText = side === "a" ? t.innerA : t.innerB;
-  const noteFull = buildTurnNote({ profile: p, state: {} as never, settings: DEFAULT_SETTINGS, userName: "たいち", callName: "たいち", innerText: innerText ?? `${inner("ふつう（50）", "ふつう（とくに何もない）。気分のよさ ふつう、高ぶり ふつう", REL_MID)}` });
+  const noteFull = buildTurnNote({ profile: p, state: {} as never, settings: DEFAULT_SETTINGS, userName: "たいち", callName: "たいち", innerText: innerText ?? innerOf(() => {}) });
   if (cond === "full") return { system: full, note: noteFull };
   // その設定で変わる行だけを抜き出す
   const otherLines = new Set(other.split("\n"));
   const diff = full.split("\n").filter((l) => l.trim() && !otherLines.has(l)).join("\n");
   const system = [HEAD, diff ? `# 設定\n${diff}` : "", cond === "rules" ? RULES(full) : ""].filter(Boolean).join("\n\n");
-  const note = innerText ? `（話す前の確認）いまのあなたの内側：${innerText}。この状態のまま、正直に話す（元気がなければ口数が減る、むっとしていればそっけない、など）。` : "";
+  const note = innerText ? `（話す前の確認）いまのあなたの内側：${innerText}。この状態が、いまの話し方（口数、勢い、機嫌、距離感）にそのまま出る。` : "";
   return { system, note };
 }
 
