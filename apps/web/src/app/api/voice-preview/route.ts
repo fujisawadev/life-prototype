@@ -1,49 +1,23 @@
-import { resolveVoice, type Profile } from "@cp/core";
+import { synthPcm, ttsAvailable, type Profile } from "@cp/core";
 
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const pct = (n: number) => `${n >= 0 ? "+" : ""}${Math.round(n)}%`;
+/** 16bit モノラル PCM に WAV の頭を付ける */
+function wav(pcm: Buffer, rate: number): Buffer {
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVE", 8); h.write("fmt ", 12);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
 
-/** 声の試聴。どちらのキーもなければ 204 を返し、ブラウザの読み上げで代わりに鳴らす。 */
+/** 声の試聴。どのエンジンのキーもなければ 204 を返し、ブラウザの読み上げで代わりに鳴らす。 */
 export async function POST(req: Request) {
   const { voice, text } = (await req.json()) as { voice: Profile["voice"]; text: string };
-  const available = {
-    azure: !!(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION),
-    soniox: !!process.env.SONIOX_API_KEY,
-  };
-  const v = resolveVoice(voice, available);
-  if (!v) return new Response(null, { status: 204 });
-
-  if (v.provider === "soniox") {
-    const res = await fetch("https://tts-rt.soniox.com/tts", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${process.env.SONIOX_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: process.env.SONIOX_TTS_MODEL || "tts-rt-v2",
-        language: "ja",
-        voice: v.voice.name,
-        audio_format: "wav",
-        sample_rate: 24000,
-        speed: Math.min(1.3, Math.max(0.7, 1 + v.voice.rate / 100)),
-        text,
-      }),
-    });
-    if (!res.ok) return new Response(await res.text(), { status: 502 });
-    return new Response(res.body, { headers: { "Content-Type": "audio/wav" } });
+  if (!ttsAvailable()) return new Response(null, { status: 204 });
+  try {
+    const body = await synthPcm(text, voice, 24000);
+    const pcm = Buffer.from(await new Response(body).arrayBuffer());
+    return new Response(new Uint8Array(wav(pcm, 24000)), { headers: { "Content-Type": "audio/wav" } });
+  } catch (e) {
+    return new Response(e instanceof Error ? e.message : String(e), { status: 502 });
   }
-
-  const inner = `<prosody rate="${pct(v.voice.rate)}" pitch="${pct(v.voice.pitch)}">${esc(text)}</prosody>`;
-  const body = v.voice.style ? `<mstts:express-as style="${esc(v.voice.style)}">${inner}</mstts:express-as>` : inner;
-  const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="ja-JP"><voice name="${esc(v.voice.name)}">${body}</voice></speak>`;
-  const res = await fetch(`https://${process.env.AZURE_SPEECH_REGION}.tts.speech.microsoft.com/cognitiveservices/v1`, {
-    method: "POST",
-    headers: {
-      "Ocp-Apim-Subscription-Key": process.env.AZURE_SPEECH_KEY!,
-      "Content-Type": "application/ssml+xml",
-      "X-Microsoft-OutputFormat": "riff-24khz-16bit-mono-pcm",
-      "User-Agent": "companion-prototype",
-    },
-    body: ssml,
-  });
-  if (!res.ok) return new Response(await res.text(), { status: 502 });
-  return new Response(res.body, { headers: { "Content-Type": "audio/wav" } });
 }
