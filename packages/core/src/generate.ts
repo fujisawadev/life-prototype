@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import type { Profile } from "./types";
+import { coreBlock } from "./persona";
 
 /**
  * 「〇〇っぽく」「料理好きで関西弁の幼なじみ」のような言葉から、キャラの設定を作る。
@@ -81,4 +82,49 @@ ${description}
     voice,
   };
   return { profile, summary: g.summary, inspiredBy: g.inspiredBy };
+}
+
+
+const CoreExtras = z.object({
+  lines: z
+    .array(z.string())
+    .describe("この子の台詞の見本を8つ。場面：相手が帰ってきた／相手が疲れている／相手のうれしい報告／興味のわかない話を聞いた／ほめられた／自分から話しかける／聞かれたことを知らない／寝る前。1つ10〜40字の話し言葉。芯と型を、はっきり出す"),
+  voiceDesc: z.string().describe("この子の性格に合う声の説明。日本語で2〜3文。年齢感、高さ、速さ、抑揚の幅、声の質感、話しぶり"),
+  voicePrompt: z
+    .string()
+    .describe("同じ内容を、音声合成の『声を作る』機能に渡す英語の説明文にしたもの。必ず Japanese speaker と書く。年齢・性別・高さ・速さ・抑揚・質感・感情の出方。200〜400字"),
+});
+
+/**
+ * キャラの芯（軸・型・こだわり・欠点・意外な一面）から、台詞の見本と、性格に合う声の説明を作る。
+ * 形容詞だけでは会話が進むと無難な人格に戻るので、見本の台詞で支える。声は、言葉の性格とそろえる。
+ */
+export async function generateCoreExtras(profile: Profile): Promise<{ lines: string[]; voiceDesc: string; voicePrompt: string }> {
+  if (!profile.core) throw new Error("芯がありません");
+  const res = await ai().messages.parse({
+    model: "claude-sonnet-5-5",
+    max_tokens: 3000,
+    output_config: { format: zodOutputFormat(CoreExtras), effort: "low" },
+    messages: [
+      {
+        role: "user",
+        content: `声で話すコンパニオン（話し相手）のキャラクターの、台詞の見本と、声の説明を作ってください。
+
+# キャラ
+- 名前：${profile.identity.name}（${profile.identity.age}、${profile.identity.kind}）
+- 一人称：${profile.speech.firstPerson}／語尾：${profile.speech.endings || "自然に"}／方言：${profile.speech.dialect || "なし"}
+
+${coreBlock({ ...profile.core, lines: [] })}
+
+# 作り方
+- 【核】と書かれた点を、台詞でも声でも、はっきり振り切る。無難にまとめない。聞いた瞬間に「この子だ」とわかること。
+- 台詞は、説明ではなく、その子がその場で言うひと言。読み上げるので、記号や絵文字は使わない。
+- 声は、性格とそろえる（暗い子なら低く小さく抑揚が少ない、明るすぎる子なら高く大きく抑揚が大きい、など）。
+- 既存の作品のキャラの決め台詞は使わない。子どもに向かない内容にしない。`,
+      },
+    ],
+  });
+  const g = res.parsed_output;
+  if (!g) throw new Error("見本を作れませんでした");
+  return { lines: g.lines.slice(0, 8), voiceDesc: g.voiceDesc, voicePrompt: g.voicePrompt };
 }

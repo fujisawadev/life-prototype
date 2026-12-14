@@ -14,15 +14,23 @@ type Preview = { id: string; audio: string };
 type Msg = { role: "user" | "assistant"; text: string };
 
 const SAMPLES = ["おかえり。今日はどうだった？", "え、ほんとに？ それ、すごいじゃん！", "んー、どうだろ。わたしはあんまり好きじゃないかも。", "ねえねえ、今夜ね、満月なんだって。"];
-const ACCENTS: Array<[string, string]> = [
-  ["", "ふつう"],
-  ["katakoto", "カタコト"],
-  ["Kansai", "関西ふう"],
-  ["French", "フランスなまり"],
-  ["Chinese", "中国なまり"],
-  ["American", "アメリカなまり"],
-  ["Russian", "ロシアなまり"],
+type Core = NonNullable<Profile["core"]>;
+const EMPTY: Core = { axes: { bright: 0, warm: 0, lead: 0, steady: 0 }, type: "", want: "", flaw: "", gap: "", lines: [], voiceDesc: "", voicePrompt: "" };
+/** 性格の軸。左に振ると反対側、右に振ると表側。両端は「〜すぎる」 */
+const AXES: Array<[keyof Core["axes"], string, string]> = [
+  ["bright", "暗い", "明るい"],
+  ["warm", "冷たい", "温かい"],
+  ["lead", "合わせる", "引っぱる"],
+  ["steady", "揺れやすい", "落ち着いている"],
 ];
+const LEVELS = ["ふつう", "少し", "はっきり", "すぎる"];
+const TYPES = ["", "カタコトの外国人", "お嬢さま", "武士", "関西のおばちゃん", "ぶっきらぼうな職人", "5歳の子ども", "執事", "ギャル", "博士"];
+/** 芯の強さを変えた写し（聴き比べ用）。振ってある軸だけ、向きはそのままで強さを level にする */
+const withStrength = (p: Profile, level: number): Profile => {
+  const core = p.core ?? EMPTY;
+  const axes = Object.fromEntries(Object.entries(core.axes).map(([k, v]) => [k, v === 0 ? 0 : Math.sign(v) * level])) as Core["axes"];
+  return { ...p, core: { ...core, axes, lines: [] } };
+};
 const strip = (s: string) => s.replace(/[\[［][a-zA-Z ,\-]{1,30}[\]］]\s*/g, "").trim();
 
 async function play(voice: Profile["voice"], text: string): Promise<void> {
@@ -53,6 +61,8 @@ export default function Lab() {
   const [previews, setPreviews] = useState<Preview[]>([]);
   const [newName, setNewName] = useState("");
   const [chat, setChat] = useState<Msg[]>([]);
+  const [blind, setBlind] = useState<Array<{ level: number; speech: string }>>([]);
+  const [reveal, setReveal] = useState(false);
   const [line, setLine] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -73,6 +83,9 @@ export default function Lab() {
   const setVoice = (v: Partial<Profile["voice"]>) => setP({ ...p, voice: { ...p.voice, ...v } });
   const setIdentity = (v: Partial<Profile["identity"]>) => setP({ ...p, identity: { ...p.identity, ...v } });
   const setSpeech = (v: Partial<Profile["speech"]>) => setP({ ...p, speech: { ...p.speech, ...v } });
+  const core: Core = p.core ?? EMPTY;
+  const setCore = (v: Partial<Core>) => setP({ ...p, core: { ...core, ...v } });
+  const strongCount = Object.values(core.axes).filter((v) => Math.abs(v) === 3).length;
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label);
     setNote("");
@@ -118,6 +131,26 @@ export default function Lab() {
       const r = await api<{ speech: string }>("/api/lab/reply", { method: "POST", json: { profile: p, messages: next } });
       setChat([...next, { role: "assistant", text: strip(r.speech) }]);
       await play(p.voice, r.speech);
+    });
+  const extras = () =>
+    run("extras", async () => {
+      const r = await api<{ lines: string[]; voiceDesc: string; voicePrompt: string }>("/api/lab/lines", { method: "POST", json: { profile: { ...p, core } } });
+      // 落ち着きの軸を、声の安定度にも反映する（揺れやすい子ほど、声の感情の幅を大きく）
+      const stability = Math.min(0.9, Math.max(0.15, 0.5 + core.axes.steady * 0.12));
+      setP({ ...p, core: { ...core, ...r }, voice: { ...p.voice, stability } });
+      setDesc(r.voicePrompt);
+    });
+  const compare = () =>
+    run("compare", async () => {
+      const text = line.trim() || "ただいま。今日めっちゃ疲れた";
+      const out = await Promise.all(
+        [1, 2, 3].map(async (level) => ({
+          level,
+          speech: (await api<{ speech: string }>("/api/lab/reply", { method: "POST", json: { profile: withStrength(p, level), messages: [{ role: "user", text }] } })).speech,
+        })),
+      );
+      setReveal(false);
+      setBlind(out.sort(() => Math.random() - 0.5));
     });
   const apply = () =>
     run("apply", async () => {
@@ -189,52 +222,56 @@ export default function Lab() {
         </div>
         <div className="card space-y-3">
           <p className="text-[15px] font-semibold text-ink">録音から作る</p>
-          <p className="text-[13px] leading-[1.6] text-sub">1〜2分の、雑音の少ない録音（mp3・m4a・wav）。ひとりで話している声が向いています。</p>
-          <input ref={fileRef} type="file" accept="audio/*" className="hidden" onChange={(e) => e.target.files?.[0] && void clone(e.target.files[0])} />
+          <p className="text-[13px] leading-[1.6] text-sub">1〜2分の、雑音の少ない録音（m4a・mp3・wav など。ボイスメモの録音もそのまま使えます）。ひとりで話している声が向いています。</p>
+          <input ref={fileRef} type="file" accept="audio/*,video/mp4,.m4a,.mp3,.wav,.aac,.mp4,.mov,.ogg,.flac,.webm,.caf" className="hidden" onChange={(e) => e.target.files?.[0] && void clone(e.target.files[0])} />
           <button type="button" className="btn btn-ghost w-full" disabled={!!busy} onClick={() => fileRef.current?.click()}>
             {busy === "clone" ? "声を作っています…" : "録音を選ぶ"}
           </button>
         </div>
       </Section>
 
-      <Section title="2. 声の出方" sub={isEleven ? "なまりと安定度は、ElevenLabs の声で使えます。" : "なまりと安定度は、ElevenLabs の声（自分で作った声など）を選ぶと使えます。"}>
-        <div className="flex flex-wrap gap-2">
-          {ACCENTS.map(([v, label]) => (
-            <button key={v} type="button" className="chip" disabled={!isEleven} data-on={(p.voice.accent ?? "") === v} onClick={() => setVoice({ accent: v })}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <input className="field" disabled={!isEleven} placeholder="ほかのなまり（英語で。例：Okinawan、Italian、robot-like）" value={ACCENTS.some(([v]) => v === (p.voice.accent ?? "")) ? "" : (p.voice.accent ?? "")} onChange={(e) => setVoice({ accent: e.target.value })} />
-        <label className="block text-[13px] text-sub">
-          安定度 {(p.voice.stability ?? 0.5).toFixed(2)}（低いほど感情の幅が大きく、ぶれも大きい）
-          <input type="range" min={0} max={1} step={0.05} disabled={!isEleven} value={p.voice.stability ?? 0.5} onChange={(e) => setVoice({ stability: Number(e.target.value) })} className="mt-1 w-full" />
-        </label>
-        <label className="block text-[13px] text-sub">
-          速さ {p.voice.rate > 0 ? "+" : ""}{p.voice.rate}%{isEleven ? "（ElevenLabs の今のモデルでは効きません）" : ""}
-          <input type="range" min={-30} max={30} step={2} value={p.voice.rate} onChange={(e) => setVoice({ rate: Number(e.target.value) })} className="mt-1 w-full" />
-        </label>
-        <div className="grid gap-2">
-          {SAMPLES.map((s) => (
-            <button key={s} type="button" className="chip !rounded-xl !py-2.5 text-left" disabled={!!busy} onClick={() => void run("p", () => play(p.voice, s))}>
-              ▶ {s}
-            </button>
-          ))}
-        </div>
+      <Section title="2. 性格の芯" sub="全部を強くするのではなく、核になる1〜2点だけを振り切ります。振り切る点が多いと、疲れるキャラになります。">
+        {AXES.map(([key, left, right]) => {
+          const v = core.axes[key];
+          return (
+            <label key={key} className="block">
+              <span className="flex justify-between text-[13px] text-sub">
+                <span className={v < 0 ? "font-semibold text-ink" : ""}>{left}{v === -3 ? "すぎる" : ""}</span>
+                <span className="text-ink">{v === 0 ? "ふつう" : `${v < 0 ? left : right}・${LEVELS[Math.abs(v)]}`}</span>
+                <span className={v > 0 ? "font-semibold text-ink" : ""}>{right}{v === 3 ? "すぎる" : ""}</span>
+              </span>
+              <input type="range" min={-3} max={3} step={1} value={v} onChange={(e) => setCore({ axes: { ...core.axes, [key]: Number(e.target.value) } })} className="mt-1 w-full" />
+            </label>
+          );
+        })}
+        {strongCount > 2 && <p className="text-[13px] text-sub">「すぎる」まで振った軸が{strongCount}つあります。核は1〜2点までがおすすめです。</p>}
       </Section>
 
-      <Section title="3. 話し方" sub="何を、どんな言葉で言うか。">
+      <Section title="3. 話し方の型" sub="型を替えると、聞いた瞬間に別の人物像になります。一覧にないものは、自由に書けます。">
+        <div className="flex flex-wrap gap-2">
+          {TYPES.map((t) => (
+            <button key={t} type="button" className="chip" data-on={core.type === t} onClick={() => setCore({ type: t })}>
+              {t || "型なし"}
+            </button>
+          ))}
+        </div>
+        <input className="field" placeholder="ほかの型（例：昭和の頑固おやじ、眠そうな猫、宇宙人）" value={TYPES.includes(core.type) ? "" : core.type} onChange={(e) => setCore({ type: e.target.value })} />
         <div className="grid grid-cols-2 gap-2">
           <input className="field" placeholder="一人称" value={p.speech.firstPerson} onChange={(e) => setSpeech({ firstPerson: e.target.value })} />
           <input className="field" placeholder="語尾（例：〜だよ、〜じゃん）" value={p.speech.endings} onChange={(e) => setSpeech({ endings: e.target.value })} />
         </div>
-        <input className="field" placeholder="方言（例：関西弁、博多弁）" value={p.speech.dialect} onChange={(e) => setSpeech({ dialect: e.target.value })} />
-        <textarea
-          className="field min-h-40"
-          placeholder="この子らしさ：口ぐせ、好き嫌い、癖、テンションの差、やらないこと"
-          value={p.identity.signature ?? ""}
-          onChange={(e) => setIdentity({ signature: e.target.value })}
-        />
+        {isEleven && (
+          <label className="flex items-center gap-2 text-[13px] text-sub">
+            <input type="checkbox" checked={p.voice.accent === "katakoto"} onChange={(e) => setVoice({ accent: e.target.checked ? "katakoto" : "" })} />
+            声の読み方もカタコトにする（日本語として読ませない）
+          </label>
+        )}
+      </Section>
+
+      <Section title="4. こだわり・欠点・意外な一面" sub="それぞれ、ひと言で。空でもかまいません。">
+        <input className="field" placeholder="こだわり（例：雲と豆知識に夢中。聞かれなくても話したい）" value={core.want} onChange={(e) => setCore({ want: e.target.value })} />
+        <input className="field" placeholder="欠点・弱み（例：すぐ忘れる、朝に弱い、ほめられると照れて話をそらす）" value={core.flaw} onChange={(e) => setCore({ flaw: e.target.value })} />
+        <input className="field" placeholder="意外な一面（例：ふだんは冷たいのに、相手が落ち込むと不器用に気づかう）" value={core.gap} onChange={(e) => setCore({ gap: e.target.value })} />
         <div className="flex flex-wrap gap-2">
           {(
             [
@@ -250,7 +287,29 @@ export default function Lab() {
         </div>
       </Section>
 
-      <Section title="4. 話してみる" sub="いまの設定（保存前）で、返事を書かせて、声で聴きます。記憶や暮らしは使いません。">
+      <Section title="5. 台詞の見本と、性格に合う声" sub="上の設定から、この子の台詞の見本と、性格に合う声の説明を作ります。見本があると、会話が進んでも無難な子に戻りにくくなります。">
+        <button type="button" className="btn w-full" disabled={!!busy} onClick={() => void extras()}>
+          {busy === "extras" ? "作っています…（10秒ほど）" : "見本と声の説明を作る"}
+        </button>
+        {core.lines.length > 0 && (
+          <div className="card space-y-1.5">
+            {core.lines.map((l, i) => (
+              <button key={i} type="button" className="block w-full text-left text-[15px] leading-[1.7] text-ink" onClick={() => void run("p", () => play(p.voice, l))}>
+                ▶ {l}
+              </button>
+            ))}
+          </div>
+        )}
+        {core.voiceDesc && (
+          <div className="card space-y-2">
+            <p className="text-[13px] font-semibold text-sub">この子に合う声</p>
+            <p className="text-[15px] leading-[1.7] text-ink">{core.voiceDesc}</p>
+            <p className="text-[13px] leading-[1.6] text-sub">上の「声を作る › 言葉で作る」の欄に、この説明（英語）を入れてあります。「候補を3つ作る」を押すと、この性格に合う声を作れます。</p>
+          </div>
+        )}
+      </Section>
+
+      <Section title="6. 話してみる" sub="いまの設定（保存前）で、返事を書かせて、声で聴きます。記憶や暮らしは使いません。">
         <div className="card space-y-2">
           {chat.length === 0 && <p className="text-[13px] text-sub">下に話しかける言葉を入れてください。</p>}
           {chat.map((m, i) => (
@@ -273,6 +332,29 @@ export default function Lab() {
           {chat.length > 0 && (
             <button type="button" className="text-xs text-sub" onClick={() => setChat([])}>
               会話を消す
+            </button>
+          )}
+        </div>
+        <div className="card space-y-2">
+          <p className="text-[15px] font-semibold text-ink">強さの聴き比べ（どれがどれかは伏せます）</p>
+          <p className="text-[13px] leading-[1.6] text-sub">振ってある軸を、少し・はっきり・すぎる の3段階にして、同じ言葉（上の欄。空なら「ただいま。今日めっちゃ疲れた」）に返事をさせます。キャラが伝わるか、好きか、疲れるかを聴いてください。</p>
+          <button type="button" className="btn btn-ghost w-full" disabled={!!busy} onClick={() => void compare()}>
+            {busy === "compare" ? "作っています…" : "3段階を作る"}
+          </button>
+          {blind.map((b, i) => (
+            <div key={i} className="flex items-start gap-2">
+              <button type="button" className="chip shrink-0" onClick={() => void run("p", () => play(p.voice, b.speech))}>
+                ▶ {"ABC"[i]}
+              </button>
+              <p className="flex-1 text-[14px] leading-[1.6] text-ink">
+                {reveal && <span className="mr-1 rounded bg-paper2 px-1.5 py-0.5 text-[11px] text-sub">{LEVELS[b.level]}</span>}
+                {strip(b.speech)}
+              </p>
+            </div>
+          ))}
+          {blind.length > 0 && !reveal && (
+            <button type="button" className="text-xs text-sub" onClick={() => setReveal(true)}>
+              答えを見る
             </button>
           )}
         </div>

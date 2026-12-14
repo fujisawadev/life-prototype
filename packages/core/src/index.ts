@@ -2,7 +2,7 @@ export * from "./types";
 export * from "./presets";
 export { q, ensureSchema, getSettings, setSetting, userOfCharacter, DEFAULT_SETTINGS, type Settings } from "./db";
 export type { OpeningScene } from "./persona";
-export { buildSystem, buildTurnNote, userCall, SPEECH_TAGS, stripSpeechTags, speechForTts } from "./persona";
+export { buildSystem, buildTurnNote, userCall, SPEECH_TAGS, stripSpeechTags, speechForTts, coreBlock, coreSummary } from "./persona";
 export {
   startSession,
   reply,
@@ -38,7 +38,7 @@ export {
 export { getWeather, weatherText, type Weather } from "./weather";
 export { WORLDS, SOULS, type World, type WorldSetting, type Soul } from "./worlds";
 export { DEFAULT_INNER, describeInner, describeRelation, stageOf, STAGE_LABELS, type Inner } from "./inner";
-export { generateProfile } from "./generate";
+export { generateProfile, generateCoreExtras } from "./generate";
 
 export { synthPcm, ttsAvailable, ttsProviders, type SampleRate } from "./tts";
 export type { TtsProvider } from "./presets";
