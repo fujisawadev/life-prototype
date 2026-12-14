@@ -123,11 +123,29 @@ export type ReplyEvent =
   | { type: "sentence"; text: string; speech: string; atMs: number }
   | { type: "done"; text: string; metrics: TurnMetrics };
 
+/** 返事の長さの目安を、毎回サイコロで決める（長さとリズムが毎回そろうのを防ぐ） */
+function rollLength(userText: string | null): "word" | "short" | "talk" {
+  const r = Math.random();
+  // 聞かれたとき、相手がたくさん話したときは、ひと言で済ませない
+  const needsMore = !!userText && (/[？?]\s*$/.test(userText) || /(教えて|聞かせて|どう思う|なに|何|どこ|いつ|だれ|誰|どうして|なんで)/.test(userText) || userText.length > 40);
+  if (needsMore) return r < 0.7 ? "short" : "talk";
+  return r < 0.55 ? "word" : r < 0.9 ? "short" : "talk";
+}
+
 async function* streamReply(
   sessionId: number,
   characterId: string,
   userText: string | null,
-  opts: { opening?: boolean; scene?: OpeningScene; modelOverride?: Settings["model"] } = {},
+  opts: {
+    opening?: boolean;
+    scene?: OpeningScene;
+    modelOverride?: Settings["model"];
+    /**
+     * 返事を出してよいかの判定（自分への話しかけか）。これを待たずに返事を作り始め、
+     * 最初の文を出す前に結果を確かめる。false なら何も出さず、記録もしない。
+     */
+    gate?: Promise<boolean>;
+  } = {},
 ): AsyncGenerator<ReplyEvent> {
   const t0 = Date.now();
   const l = liveSession(sessionId, characterId);
@@ -171,13 +189,19 @@ async function* streamReply(
       world: ctx.world,
       weather: ctx.weather,
       innerText: ctx.innerText,
+      lengthHint: opts.opening ? undefined : rollLength(userText),
+      recentOpenings: [...new Set(history.filter((h) => h.role === "assistant").slice(-3).map((h) => h.text.slice(0, 3)))],
+      askedLast: /[？?]\s*$/.test([...history].reverse().find((h) => h.role === "assistant")?.text ?? ""),
     }),
   } as unknown as Anthropic.MessageParam);
 
-  if (userText && !opts.opening) {
-    l.history.push({ role: "user", text: userText });
-    bg(q(`insert into turns (session_id, role, text) values ($1, 'user', $2)`, [sessionId, userText]));
-  }
+  const commitUser = () => {
+    if (userText && !opts.opening) {
+      l.history.push({ role: "user", text: userText });
+      bg(q(`insert into turns (session_id, role, text) values ($1, 'user', $2)`, [sessionId, userText]));
+    }
+  };
+  if (!opts.gate) commitUser();
 
   const stream = ai().messages.stream({
     model,
@@ -186,6 +210,18 @@ async function* streamReply(
     system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
     messages,
   });
+
+  // 判定を待たずに作り始めた返事は、判定が no なら止めて捨てる
+  stream.on("error", () => {});
+  let gateOk: boolean | undefined = opts.gate ? undefined : true;
+  const passGate = async () => {
+    if (gateOk === undefined) {
+      gateOk = await opts.gate!.catch(() => true);
+      if (gateOk) commitUser();
+      else stream.abort();
+    }
+    return gateOk;
+  };
 
   let full = "";
   let buf = "";
@@ -201,12 +237,14 @@ async function* streamReply(
         const sentence = buf.slice(0, idx + 1).trim();
         buf = buf.slice(idx + 1);
         if (stripSpeechTags(sentence)) {
+          if (!(await passGate())) return;
           if (firstSentenceMs < 0) firstSentenceMs = Date.now() - t0;
           yield { type: "sentence", text: stripSpeechTags(sentence), speech: sentence, atMs: Date.now() - t0 };
         }
       }
     }
   }
+  if (!(await passGate())) return;
   const rest = buf.trim();
   if (stripSpeechTags(rest)) {
     if (firstSentenceMs < 0) firstSentenceMs = Date.now() - t0;
@@ -239,8 +277,14 @@ async function* streamReply(
   yield { type: "done", text, metrics };
 }
 
-export function reply(sessionId: number, characterId: string, userText: string, modelOverride?: Settings["model"]) {
-  return streamReply(sessionId, characterId, userText, { modelOverride });
+export function reply(
+  sessionId: number,
+  characterId: string,
+  userText: string,
+  modelOverride?: Settings["model"],
+  gate?: Promise<boolean>,
+) {
+  return streamReply(sessionId, characterId, userText, { modelOverride, gate });
 }
 
 export function opening(sessionId: number, characterId: string, scene: OpeningScene = "arrived") {

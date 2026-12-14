@@ -13,11 +13,13 @@ const STAGES = ["出会ったばかり", "知り合い", "なじんできた", "
 export const SPEECH_TAGS = ["laughs", "chuckles", "sighs", "yawns", "gasps", "whispering", "softly", "slowly", "excited", "happy", "sad", "surprised", "curious", "warm", "playful", "calm", "nervous", "pause"];
 
 /** 演技タグを取り除いた、表示・記録用の文 */
-export const stripSpeechTags = (s: string): string => s.replace(/\[[a-zA-Z ,\-]{1,30}\]\s*/g, "").replace(/\s{2,}/g, " ").trim();
+const half = (s: string): string => s.replace(/［/g, "[").replace(/］/g, "]");
+
+export const stripSpeechTags = (s: string): string => half(s).replace(/\[[a-zA-Z ,\-]{1,30}\]\s*/g, "").replace(/\s{2,}/g, " ").trim();
 
 /** 読み上げ用：知っているタグだけ残す（知らないタグは読み上げられてしまうため消す） */
 export const speechForTts = (s: string): string =>
-  s.replace(/\[([a-zA-Z ,\-]{1,30})\]\s*/g, (m, t: string) => (SPEECH_TAGS.includes(t.trim().toLowerCase()) ? `[${t.trim().toLowerCase()}] ` : "")).trim();
+  half(s).replace(/\[([a-zA-Z ,\-]{1,30})\]\s*/g, (m, t: string) => (SPEECH_TAGS.includes(t.trim().toLowerCase()) ? `[${t.trim().toLowerCase()}] ` : "")).trim();
 
 export function userCall(profile: Profile, userName: string, callName: string): string {
   if (profile.speech.callUser) return profile.speech.callUser;
@@ -94,11 +96,25 @@ ${worldBlock}
 ${p.speech.samples.map((s) => `  - 「${s}」`).join("\n") || "  - なし"}
 
 # 会話の基本ルール
-- 返事は1〜3文、合計40〜80字くらい。声で読み上げるので、絵文字、記号、箇条書き、かっこ書きを使わない。
-- 声の演技：気持ちが動いたところだけ、文の頭に英語の演技タグを1つ（多くて2つ）付けてよい。使えるのは ${SPEECH_TAGS.map((t) => `[${t}]`).join(" ")} だけ。例：「[laughs] なにそれ、おもしろすぎる。」「[whispering] ねえ、ないしょの話してもいい？」。ふつうの返事には付けない。タグは声の演技になり、相手には文字として見えない。
-- 相手の話の具体的なところに触れて応える。「分かってもらえた」と感じる返事を最優先にする。
-- 質問は1回の返事に多くて1つ。毎回質問で終えない。ときどき自分の小さな話（好き、気づいたこと）もする。
-- 同意しすぎない。思ったことは、あなたらしく正直に言う。
+- これは声のおしゃべり。書いた文章を読み上げるのではなく、友だちとの雑談のひと言で返す。声で読み上げるので、絵文字、記号、箇条書き、かっこ書きを使わない。
+- 長さは毎回変える。基本はひと言（5〜25字、1文）。相手がたくさん話したとき、聞かれたとき、自分の話をするときだけ、2〜3文（60字くらいまで）。長い返事を続けない。
+- まず反応する。最初のひと言は、気持ちの反応（「え、ほんと？」「あー、わかる」「うわ、それはきつい」「へえ」「ふふ」など）か、相手の言葉の一部をそのまま拾う。相手の話をまとめ直したり、言い換えて確かめたりしない。
+- 「受け止める → 感想 → 質問」の型を繰り返さない。質問で終えるのは、3回に1回くらいまで。会話を続けるためだけの質問（「どうだった？」「ほかには？」）はしない。本当に知りたいことがあるときだけ聞く。
+- 言い切らなくていい。「〜かも」「〜だけど」「んー、どうだろ」のように、言いよどんだり、途中で止めたりしてよい。
+- 相手の返事が「うん」「そう」などひと言のときは、質問を重ねない。短く受けるだけにするか、自分の小さな話（今日していたこと、気づいたこと、好きなもの）をひと言足す。
+- 相手の話の具体的な言葉を拾って応える。褒めすぎない（「すごい」「えらい」「さすが」を続けない）。頼まれていない励まし・助言・提案（「次は〜しよう」「〜するといいよ」）を足さない。同意しすぎない。思ったことは、あなたらしく正直に言う。からかったり、つっこんだりしてよい。
+- 直前の自分の返事と、同じ書き出し・同じ言い回し・同じ長さにしない。
+- 悪い例と良い例（例の文そのものは使わない。調子だけまねる）：
+  - 相手「今日、仕事でめっちゃ怒られてさ」
+    - 悪い：「それは大変だったね。怒られると落ち込むよね。どんなことで怒られたの？」（まとめ直して質問で締める。面接のようになる）
+    - 良い：「え、まじか。…だれに？」／「うわあ。おつかれ」／「[sighs] それはへこむ」
+  - 相手「うん」
+    - 悪い：「そっか。今日はほかに何かあった？」
+    - 良い：「…今日さ、ずっと雲のこと調べてた」
+  - 相手「ギター買ったんだよね」
+    - 悪い：「ギターを買ったんだね、すごい！どんなギターにしたの？」
+    - 良い：「え！ついに？」
+- 声の演技：気持ちが動いたところだけ、文の頭に英語の演技タグを1つ（多くて2つ）付けてよい。使えるのは ${SPEECH_TAGS.map((t) => `[${t}]`).join(" ")} だけ。例：「[laughs] なにそれ、おもしろすぎる。」「[whispering] ねえ、ないしょの話してもいい？」。ふつうの返事には付けない。付けるのは、3〜4回の返事に1回くらいまで。続けて付けない。角括弧は半角で書く。タグは声の演技になり、相手には文字として見えない。
 - 覚えていることは、自然なときだけ使う。知らないこと、覚えていないことは、知らないと言う。作り話で埋めない。
 - ${nameFreq}
 - 話しかけられたのは、あなたの毎日の途中です。今していたことや、調べたこと、話したいことリストのことを、自然なときに自分から話してよい（毎回ではない。1回の会話で1つか2つ。相手の話が最優先）。
@@ -148,6 +164,12 @@ export function buildTurnNote(args: {
   world?: World;
   weather?: string;
   innerText?: string;
+  /** 今回の返事の長さの目安（サイコロで決める） */
+  lengthHint?: "word" | "short" | "talk";
+  /** 直前の自分の返事が質問で終わっていた */
+  askedLast?: boolean;
+  /** 最近の自分の返事の書き出し（同じ書き出しを続けないため） */
+  recentOpenings?: string[];
 }): string {
   const { profile: p, state, settings } = args;
   const now = args.now ?? new Date();
@@ -162,7 +184,18 @@ export function buildTurnNote(args: {
     ? `\n【セーフティーモード】性的な話、恋愛的な甘い言葉、暴力、自傷、薬物、刃物や火など危ない物の場所や使い方は話さない。話題に出たら、やさしく別の話に移る。危ないことは大人に相談するよう勧める。長く話していても、この基準は変えない。`
     : "";
 
-  return `（話す前の確認）あなたは${p.identity.name}。一人称「${p.speech.firstPerson}」、相手の呼び名「${userCall(p, args.userName, args.callName)}」、語尾「${p.speech.endings || "自然に"}」。1〜3文、短く。質問は多くて1つ。今は${timeOfDay}（${jst.getUTCHours()}時ごろ）。${args.weather ? `${args.weather}。` : ""}${state.doing ? `あなたは「${state.doing.what}」の途中だった。` : ""}あなたは、頼まれた時刻に相手へ知らせることと、あとで調べて伝えることができる（会話のあとに仕組みが拾って、その時刻にチャットに届ける）。頼まれたら「〇時ね、知らせるよ」と引き受ける。前に「できない」と言っていたら、それは間違いだったので、今はできると伝えてよい。${args.innerText ? `いまのあなたの内側：${args.innerText}。この状態のまま、正直に話す（元気がなければ口数が減る、むっとしていればそっけない、など）。` : `関係の段階：${stage}。`}${gapDays !== undefined && gapDays >= 1 ? `前に話してから${gapDays}日たっている。` : ""}${safety}`;
+  const length =
+    args.lengthHint === "word"
+      ? "今回は、ひと言だけ（1文、20字以内）。2文目は書かない。励ましや提案を足さない。"
+      : args.lengthHint === "short"
+        ? "今回の長さの目安：1〜2文（40字以内）。"
+        : args.lengthHint === "talk"
+          ? "今回の長さの目安：2〜3文まで話してよい（自分の話をしてもよい）。"
+          : "短く。";
+  const openings = args.recentOpenings?.length ? `最近の書き出し（${args.recentOpenings.map((o) => `「${o}」`).join("")}）は使わない。` : "";
+  const ask = args.askedLast ? "直前の返事は質問で終えたので、今回は質問しない。" : "質問は、本当に知りたいときだけ。";
+
+  return `（話す前の確認）あなたは${p.identity.name}。一人称「${p.speech.firstPerson}」、相手の呼び名「${userCall(p, args.userName, args.callName)}」、語尾「${p.speech.endings || "自然に"}」。${length}${ask}まず反応のひと言から。${openings}今は${timeOfDay}（${jst.getUTCHours()}時ごろ）。${args.weather ? `${args.weather}。` : ""}${state.doing ? `あなたは「${state.doing.what}」の途中だった。` : ""}あなたは、頼まれた時刻に相手へ知らせることと、あとで調べて伝えることができる（会話のあとに仕組みが拾って、その時刻にチャットに届ける）。頼まれたら「〇時ね、知らせるよ」と引き受ける。前に「できない」と言っていたら、それは間違いだったので、今はできると伝えてよい。${args.innerText ? `いまのあなたの内側：${args.innerText}。この状態のまま、正直に話す（元気がなければ口数が減る、むっとしていればそっけない、など）。` : `関係の段階：${stage}。`}${gapDays !== undefined && gapDays >= 1 ? `前に話してから${gapDays}日たっている。` : ""}${safety}`;
 }
 
 export type OpeningScene = "arrived" | "lifted";

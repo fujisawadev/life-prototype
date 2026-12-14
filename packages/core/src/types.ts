@@ -94,4 +94,8 @@ export type TurnMetrics = {
   /** 音声側で足す値 */
   sttMs?: number;
   ttsFirstAudioMs?: number;
+  /** 本体：話し終わりの合図から、最初の音を本体に送るまで（体感の待ち時間） */
+  heardToAudioMs?: number;
+  /** 本体：自分への話しかけかの判定にかかった時間 */
+  addresseeMs?: number;
 };

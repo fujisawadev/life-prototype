@@ -41,6 +41,8 @@ export async function runTurn(args: {
   withAudio?: boolean;
   /** userText が null のときの場面（来た／持ち上げられた） */
   scene?: OpeningScene;
+  /** 返事を出してよいかの判定。待たずに返事を作り始め、false なら何も出さない */
+  gate?: Promise<boolean>;
 }) {
   const { sessionId, characterId, sink } = args;
   const character = await getCharacter(characterId);
@@ -94,7 +96,7 @@ export async function runTurn(args: {
   const speakerDone = useTts ? speaker() : Promise.resolve();
 
   const gen: AsyncGenerator<ReplyEvent> = args.userText
-    ? reply(sessionId, characterId, args.userText)
+    ? reply(sessionId, characterId, args.userText, undefined, args.gate)
     : opening(sessionId, characterId, args.scene);
   let index = 0;
   let finalText = "";

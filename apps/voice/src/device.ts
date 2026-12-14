@@ -1,7 +1,7 @@
 import type WebSocket from "ws";
 import type { IncomingMessage } from "node:http";
 import OpusScript from "opusscript";
-import { appendLiveHistory, endSession, getCharacter, getSettings, isAddressedToMe, q, startSession } from "@cp/core";
+import { addTurnMetrics, appendLiveHistory, endSession, getCharacter, getSettings, isAddressedToMe, q, startSession } from "@cp/core";
 import { SonioxStt, sttAvailable } from "./stt";
 import { synth, ttsAvailable } from "./tts";
 import { runTurn, withTtsSlot } from "./turn";
@@ -52,6 +52,8 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
   let speaking = false;
   let aborted = false;
   let listening = false;
+  /** 聞き取った文が自分への話しかけかを確かめている最中（この間に次の文が来ても、二重に返事しない） */
+  let deciding = false;
   let listenMode: "auto" | "manual" | "realtime" = "auto";
   let queue: Promise<unknown> = Promise.resolve();
   let queued = 0;
@@ -139,33 +141,62 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     touchSession();
   };
 
-  /** 返事、または相手が来た／持ち上げたときの最初のひと言 */
-  const speak = (userText: string | null, opts: { sttMs?: number; scene?: "arrived" | "lifted" } = {}) =>
+  /**
+   * 返事、または相手が来た／持ち上げたときの最初のひと言。
+   * gate（自分への話しかけかの判定）があるときは、判定を待たずに返事を作り始める。判定が no なら何も話さない。
+   * 本体を「話している」に切り替えるのは、最初の文ができてから。
+   */
+  const speak = (
+    userText: string | null,
+    opts: { sttMs?: number; scene?: "arrived" | "lifted"; gate?: Promise<boolean>; heardAt?: number; addresseeMs?: () => number | undefined } = {},
+  ) =>
     enqueue(async () => {
       if (ws.readyState !== ws.OPEN) return;
       const sid = await ensureSession();
-      await beginSpeech();
+      let started: Promise<void> | undefined;
+      const start = () =>
+        (started ??= (async () => {
+          await beginSpeech();
+          if (userText) sendJson({ type: "stt", text: userText });
+          sendJson({ type: "llm", emotion: "happy", text: "😊" });
+        })());
       try {
-        if (userText) sendJson({ type: "stt", text: userText });
-        sendJson({ type: "llm", emotion: "happy", text: "😊" });
         await runTurn({
           sessionId: sid,
           characterId,
           userText,
           sttMs: opts.sttMs,
           scene: opts.scene,
+          gate: opts.gate,
           sampleRate: OUT_RATE,
           sink: {
-            onSentence: (text) => sendJson({ type: "tts", state: "sentence_start", text }),
-            onAudio: (pcm) => pushPcm(pcm),
-            onSentenceAudioEnd: () => flushPcm(),
+            onSentence: (text) => void start().then(() => sendJson({ type: "tts", state: "sentence_start", text })),
+            onAudio: async (pcm) => {
+              await start();
+              await pushPcm(pcm);
+            },
+            onSentenceAudioEnd: async () => {
+              await start();
+              await flushPcm();
+            },
             onDone: () => {},
           },
         });
+        // 体感の待ち時間：話し終わりの合図から、最初の音を本体に送るまで
+        if (started && opts.heardAt && framesSent > 0) {
+          const m = { heardToAudioMs: clockStart - opts.heardAt, addresseeMs: opts.addresseeMs?.() };
+          console.log(`device turn: heard→audio ${m.heardToAudioMs}ms (addressee ${m.addresseeMs ?? "-"}ms)`);
+          await addTurnMetrics(sid, m).catch(() => {});
+        }
       } catch (e) {
         console.error("device turn", e);
       } finally {
-        await endSpeech();
+        // 話すと決まったのに文が1つも出なかったときも、本体を「話す→聞く」に進める
+        if (!started && (opts.gate ? await opts.gate.catch(() => true) : true)) void start();
+        if (started) {
+          await started;
+          await endSpeech();
+        }
       }
     });
 
@@ -231,16 +262,33 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
   };
 
   const onHeard = async (text: string) => {
-    if (!listening || speaking) return;
-    const settings = await getSettings();
-    if (settings.addresseeCheck && !(await isAddressedToMe(characterId, text))) {
-      console.log("device ignored (not addressed):", text);
-      // 聞き続ける。ただし待つ時間は延ばさない
-      if (listening) openStt();
-      return;
+    if (!listening || speaking || deciding) return;
+    const heardAt = Date.now();
+    deciding = true;
+    try {
+      const settings = await getSettings();
+      if (!settings.addresseeCheck) {
+        stopListening(false);
+        void speak(text, { heardAt });
+        return;
+      }
+      // 判定（Haiku）と返事づくりを同時に始める。判定が no なら、作りかけの返事は捨てる
+      let addresseeMs: number | undefined;
+      const gate = isAddressedToMe(characterId, text).then((ok) => {
+        addresseeMs = Date.now() - heardAt;
+        if (ok) stopListening(false);
+        else {
+          console.log("device ignored (not addressed):", text);
+          // 聞き続ける。ただし待つ時間は延ばさない
+          if (listening) openStt();
+        }
+        return ok;
+      });
+      void speak(text, { gate, heardAt, addresseeMs: () => addresseeMs });
+      await gate;
+    } finally {
+      deciding = false;
     }
-    stopListening(false);
-    void speak(text);
   };
 
   // ---- 生存確認 ----
