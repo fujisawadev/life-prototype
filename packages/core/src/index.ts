@@ -9,6 +9,8 @@ export {
   opening,
   endSession,
   appendLiveHistory,
+  liveVoiceContext,
+  recordTurn,
   isAddressedToMe,
   addTurnMetrics,
   getCharacter,

@@ -43,6 +43,8 @@ export async function runTurn(args: {
   scene?: OpeningScene;
   /** 返事を出してよいかの判定。待たずに返事を作り始め、false なら何も出さない */
   gate?: Promise<boolean>;
+  /** 相手に遮られたら、返事づくりと声づくりを止める */
+  signal?: AbortSignal;
 }) {
   const { sessionId, characterId, sink } = args;
   const character = await getCharacter(characterId);
@@ -63,6 +65,7 @@ export async function runTurn(args: {
   };
   const speaker = async () => {
     while (true) {
+      if (args.signal?.aborted) return;
       if (!pending.length) {
         if (finishedProducing) return;
         await new Promise<void>((r) => {
@@ -78,6 +81,7 @@ export async function runTurn(args: {
         try {
           await withTtsSlot(async () => {
             for await (const pcm of synth(text, character.profile.voice, args.sampleRate ?? 24000)) {
+              if (args.signal?.aborted) break;
               if (firstAudioMs < 0) firstAudioMs = Date.now() - t0;
               await sink.onAudio?.(pcm, lastIndex);
             }
@@ -96,8 +100,8 @@ export async function runTurn(args: {
   const speakerDone = useTts ? speaker() : Promise.resolve();
 
   const gen: AsyncGenerator<ReplyEvent> = args.userText
-    ? reply(sessionId, characterId, args.userText, undefined, args.gate)
-    : opening(sessionId, characterId, args.scene);
+    ? reply(sessionId, characterId, args.userText, undefined, args.gate, args.signal)
+    : opening(sessionId, characterId, args.scene, args.signal);
   let index = 0;
   let finalText = "";
   let metrics: Record<string, unknown> = {};

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getSettings, q, userOfCharacter, type Settings } from "./db";
 import { buildOpeningRequest, buildSystem, buildTurnNote, stripSpeechTags, type OpeningScene } from "./persona";
 import type { Character, CharacterState, TurnMetrics } from "./types";
+import { VOICES } from "./presets";
 import { addLifeEvent, heartbeat, jst, listNotes, openRequests, recentLife, selfFacts, soulOf, worldNow, worldOfCharacter } from "./life";
 import { getWeather, weatherText } from "./weather";
 import { appraise, describeInner, describeRelation, loadInner, saveInner, tickBody } from "./inner";
@@ -103,6 +104,57 @@ function liveSession(sessionId: number, characterId: string): Live {
   return l;
 }
 
+/**
+ * 聞きながら話す音声モデル（GPT-Live）に渡す、その子の指示文。
+ * 人格・記憶・暮らし・いまの状態・直近の会話を、1つの文章にまとめる。
+ */
+export async function liveVoiceContext(sessionId: number, characterId: string): Promise<{ instructions: string; gender: "f" | "m"; name: string }> {
+  const l = liveSession(sessionId, characterId);
+  const ctx = await l.ctx;
+  await l.hist;
+  const system = buildSystem({
+    profile: ctx.character.profile,
+    userName: ctx.user.name,
+    callName: ctx.user.call_name,
+    facts: ctx.facts,
+    summaries: ctx.summaries,
+    settings: ctx.settings,
+    world: ctx.world,
+    life: ctx.life,
+    selfFacts: ctx.selfFacts,
+    soul: ctx.soul,
+    notes: ctx.notes,
+    requests: ctx.requests,
+    live: true,
+  });
+  const note = buildTurnNote({
+    profile: ctx.character.profile,
+    state: ctx.character.state,
+    settings: ctx.settings,
+    userName: ctx.user.name,
+    callName: ctx.user.call_name,
+    world: ctx.world,
+    weather: ctx.weather,
+    innerText: ctx.innerText,
+  });
+  const name = ctx.character.profile.identity.name;
+  const recent = l.history.slice(-20).map((h) => `${h.role === "user" ? "相手" : name}：${h.text}`).join("\n");
+  const gender = VOICES.find((v) => v.name === ctx.character.profile.voice.name)?.gender ?? "f";
+  return {
+    instructions: `${system}\n\n# いま\n${note}${recent ? `\n\n# 直近の会話（12時間以内）\n${recent}` : ""}`,
+    gender,
+    name,
+  };
+}
+
+/** 音声モデルが聞き取った・話した文を、会話の記録に残す */
+export function recordTurn(sessionId: number, role: "user" | "assistant", text: string): void {
+  const t = text.trim();
+  if (!t) return;
+  live.get(sessionId)?.history.push({ role, text: t });
+  bg(q(`insert into turns (session_id, role, text) values ($1, $2, $3)`, [sessionId, role, t]));
+}
+
 const bg = (p: Promise<unknown>) => p.catch((e) => console.error("db", e));
 
 export async function startSession(characterId: string, source: "browser" | "device" | "text"): Promise<number> {
@@ -123,15 +175,6 @@ export type ReplyEvent =
   | { type: "sentence"; text: string; speech: string; atMs: number }
   | { type: "done"; text: string; metrics: TurnMetrics };
 
-/** 返事の長さの目安を、毎回サイコロで決める（長さとリズムが毎回そろうのを防ぐ） */
-function rollLength(userText: string | null): "word" | "short" | "talk" {
-  const r = Math.random();
-  // 聞かれたとき、相手がたくさん話したときは、ひと言で済ませない
-  const needsMore = !!userText && (/[？?]\s*$/.test(userText) || /(教えて|聞かせて|どう思う|なに|何|どこ|いつ|だれ|誰|どうして|なんで)/.test(userText) || userText.length > 40);
-  if (needsMore) return r < 0.7 ? "short" : "talk";
-  return r < 0.55 ? "word" : r < 0.9 ? "short" : "talk";
-}
-
 async function* streamReply(
   sessionId: number,
   characterId: string,
@@ -145,6 +188,8 @@ async function* streamReply(
      * 最初の文を出す前に結果を確かめる。false なら何も出さず、記録もしない。
      */
     gate?: Promise<boolean>;
+    /** 相手に遮られたら、返事づくりを止める */
+    signal?: AbortSignal;
   } = {},
 ): AsyncGenerator<ReplyEvent> {
   const t0 = Date.now();
@@ -189,7 +234,6 @@ async function* streamReply(
       world: ctx.world,
       weather: ctx.weather,
       innerText: ctx.innerText,
-      lengthHint: opts.opening ? undefined : rollLength(userText),
       recentOpenings: [...new Set(history.filter((h) => h.role === "assistant").slice(-3).map((h) => h.text.slice(0, 3)))],
       askedLast: /[？?]\s*$/.test([...history].reverse().find((h) => h.role === "assistant")?.text ?? ""),
     }),
@@ -224,10 +268,20 @@ async function* streamReply(
   };
 
   let full = "";
+  /** 遮られたとき：そこまでの返事を、途中で切れた形で残す（次の返事が流れを踏まえられるように） */
+  const cutShort = () => {
+    stream.abort();
+    const said = stripSpeechTags(full);
+    if (gateOk && said) {
+      l.history.push({ role: "assistant", text: `${said}…` });
+      bg(q(`insert into turns (session_id, role, text) values ($1, 'assistant', $2)`, [sessionId, `${said}…`]));
+    }
+  };
   let buf = "";
   let firstTokenMs = -1;
   let firstSentenceMs = -1;
   for await (const ev of stream) {
+    if (opts.signal?.aborted) return cutShort();
     if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") {
       if (firstTokenMs < 0) firstTokenMs = Date.now() - t0;
       full += ev.delta.text;
@@ -245,6 +299,7 @@ async function* streamReply(
     }
   }
   if (!(await passGate())) return;
+  if (opts.signal?.aborted) return cutShort();
   const rest = buf.trim();
   if (stripSpeechTags(rest)) {
     if (firstSentenceMs < 0) firstSentenceMs = Date.now() - t0;
@@ -283,12 +338,13 @@ export function reply(
   userText: string,
   modelOverride?: Settings["model"],
   gate?: Promise<boolean>,
+  signal?: AbortSignal,
 ) {
-  return streamReply(sessionId, characterId, userText, { modelOverride, gate });
+  return streamReply(sessionId, characterId, userText, { modelOverride, gate, signal });
 }
 
-export function opening(sessionId: number, characterId: string, scene: OpeningScene = "arrived") {
-  return streamReply(sessionId, characterId, null, { opening: true, scene });
+export function opening(sessionId: number, characterId: string, scene: OpeningScene = "arrived", signal?: AbortSignal) {
+  return streamReply(sessionId, characterId, null, { opening: true, scene, signal });
 }
 
 /** 音声側の計測値を、最後の返事の記録に足す */

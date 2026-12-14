@@ -23,13 +23,17 @@ case "$BOARD" in
 esac
 
 # 元の config.json に OTA の URL を足した sotto.json を作る（ビルドのたびに作り直す）
-python3 - "$DIR" "$OTA_URL" <<'PY'
+# DEVICE_AEC=1 なら、本体のエコー除去を使って「話しながら聞く」モードにする（割り込み用）
+python3 - "$DIR" "$OTA_URL" "${DEVICE_AEC:-0}" <<'PY'
 import json, sys
-d, url = sys.argv[1], sys.argv[2]
+d, url, aec = sys.argv[1], sys.argv[2], sys.argv[3]
 cfg = json.load(open(f"main/boards/{d}/config.json"))
 for b in cfg["builds"]:
     b["sdkconfig_append"] = [s for s in b.get("sdkconfig_append", []) if not s.startswith("CONFIG_OTA_URL=")]
     b["sdkconfig_append"].append(f'CONFIG_OTA_URL="{url}"')
+    b["sdkconfig_append"] = [s for s in b["sdkconfig_append"] if not s.startswith("CONFIG_USE_DEVICE_AEC=")]
+    if aec == "1":
+        b["sdkconfig_append"].append("CONFIG_USE_DEVICE_AEC=y")
 json.dump(cfg, open(f"main/boards/{d}/sotto.json", "w"), ensure_ascii=False, indent=4)
 PY
 

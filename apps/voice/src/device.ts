@@ -18,6 +18,18 @@ const LISTEN_WINDOW_MS = 15 * 1000;
 /** 本体の「120秒なにも届かないと切れた扱い」より短い間隔で送る生存確認 */
 const PING_MS = 30 * 1000;
 
+/** 比べるために、空白と句読点を取る */
+const norm = (s: string) => s.replace(/[\s、。，．,.！？!?…・「」『』〜~ー-]/g, "");
+/** 相づち（これだけなら、話しているのを止めない） */
+const BACKCHANNEL = /^(うん|うーん|ううん|はい|へえ|へー|ほう|ほー|そう|そっか|そうか|そうなん|そうなんだ|なるほど|ふーん|ふうん|えー|えっ|まじ|まじか|ほんと|ほんとに|たしかに|あー|おー|ね|わかる)+$/;
+/** a の2文字のつながりが、b にどれくらい含まれるか（0〜1） */
+function overlap(a: string, b: string): number {
+  if (a.length < 2) return b.includes(a) ? 1 : 0;
+  let hit = 0;
+  for (let i = 0; i < a.length - 1; i++) if (b.includes(a.slice(i, i + 2))) hit++;
+  return hit / (a.length - 1);
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** つながっている本体。サーバーから話しかけるときに使う */
@@ -54,6 +66,16 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
   let listening = false;
   /** 聞き取った文が自分への話しかけかを確かめている最中（この間に次の文が来ても、二重に返事しない） */
   let deciding = false;
+  /** 話しながら聞く（本体がエコー除去つきの realtime モード）。話している最中に遮れる */
+  let duplex = false;
+  /** 相手に遮られて、もう話すのを止めた */
+  let bargedIn = false;
+  /** 遮られたあとの発話（自分への話しかけなのは明らかなので、判定を飛ばす） */
+  let afterBarge = false;
+  let turnAbort: AbortController | undefined;
+  /** いま声にしている文と、話し終えた時刻（自分の声を聞き取ってしまったときに見分ける） */
+  let spoken = "";
+  let spokenAt = 0;
   let listenMode: "auto" | "manual" | "realtime" = "auto";
   let queue: Promise<unknown> = Promise.resolve();
   let queued = 0;
@@ -125,9 +147,16 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
   };
 
   const beginSpeech = async () => {
-    stopListening(false);
+    if (duplex && sttAvailable()) {
+      // 話している間も聞き続ける（遮られたら止めるため）
+      clearTimeout(listenTimer);
+      listening = false;
+      openStt();
+    } else stopListening(false);
     speaking = true;
     aborted = false;
+    bargedIn = false;
+    spoken = "";
     framesSent = 0;
     pending = Buffer.alloc(0);
     sendJson({ type: "tts", state: "start" });
@@ -135,10 +164,49 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     await sleep(150);
   };
   const endSpeech = async () => {
+    if (bargedIn) {
+      // 遮られたときに、もう止めてある
+      touchSession();
+      return;
+    }
     await waitPlaybackEnd();
     sendJson({ type: "tts", state: "stop" });
     speaking = false;
+    spokenAt = Date.now();
     touchSession();
+    // 話しながら聞くモードでは、本体は「聞き始めた」と知らせてこない。そのまま聞き続ける
+    if (duplex && stt) {
+      listening = true;
+      armListenTimer();
+    }
+  };
+
+  /** 自分の声を聞き取ったものか（エコーが消しきれなかったとき） */
+  const isEcho = (n: string) => {
+    const s = norm(spoken);
+    return !!s && !!n && (s.includes(n) || overlap(n, s) >= 0.6);
+  };
+
+  /** 話している最中に、相手が話し始めた：すぐ止めて、聞く側に回る */
+  const interrupt = (heard: string) => {
+    console.log("device barge-in:", heard);
+    bargedIn = true;
+    afterBarge = true;
+    aborted = true;
+    turnAbort?.abort();
+    pending = Buffer.alloc(0);
+    sendJson({ type: "tts", state: "stop" });
+    speaking = false;
+    spokenAt = Date.now();
+    listening = true;
+    armListenTimer();
+  };
+  const onPartial = (text: string) => {
+    if (!duplex || !speaking || bargedIn) return;
+    const n = norm(text);
+    // 短い相づちと、自分の声の聞き取りでは止めない
+    if (n.length < 4 || BACKCHANNEL.test(n) || isEcho(n)) return;
+    interrupt(text);
   };
 
   /**
@@ -153,6 +221,8 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     enqueue(async () => {
       if (ws.readyState !== ws.OPEN) return;
       const sid = await ensureSession();
+      const ac = new AbortController();
+      turnAbort = ac;
       let started: Promise<void> | undefined;
       const start = () =>
         (started ??= (async () => {
@@ -168,9 +238,14 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
           sttMs: opts.sttMs,
           scene: opts.scene,
           gate: opts.gate,
+          signal: ac.signal,
           sampleRate: OUT_RATE,
           sink: {
-            onSentence: (text) => void start().then(() => sendJson({ type: "tts", state: "sentence_start", text })),
+            onSentence: (text) =>
+              void start().then(() => {
+                spoken += text;
+                if (!aborted) sendJson({ type: "tts", state: "sentence_start", text });
+              }),
             onAudio: async (pcm) => {
               await start();
               await pushPcm(pcm);
@@ -209,9 +284,13 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
       await beginSpeech();
       try {
         sendJson({ type: "llm", emotion: "happy", text: "😊" });
+        spoken = text;
         sendJson({ type: "tts", state: "sentence_start", text });
         await withTtsSlot(async () => {
-          for await (const pcm of synth(text, character.profile.voice, OUT_RATE)) await pushPcm(pcm);
+          for await (const pcm of synth(text, character.profile.voice, OUT_RATE)) {
+            if (aborted) break;
+            await pushPcm(pcm);
+          }
         });
         await flushPcm();
         if (sessionId) appendLiveHistory(sessionId, "assistant", text);
@@ -239,6 +318,7 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     stt?.close();
     stt = new SonioxStt({
       endpointDetection: true,
+      onPartial,
       onEndpoint: (text) => void onHeard(text),
       onError: (m) => console.error("stt", m),
     });
@@ -251,7 +331,11 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     }
     listening = true;
     openStt();
-    // 話しかけが来ないまま時間が過ぎたら、待機に戻す（テレビなどで聞きっぱなしにならないように）
+    armListenTimer();
+  };
+
+  /** 話しかけが来ないまま時間が過ぎたら、待機に戻す（テレビなどで聞きっぱなしにならないように） */
+  const armListenTimer = () => {
     clearTimeout(listenTimer);
     listenTimer = setTimeout(() => {
       if (listening && !speaking) {
@@ -264,6 +348,17 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
   const onHeard = async (text: string) => {
     if (!listening || speaking || deciding) return;
     const heardAt = Date.now();
+    // 話し終えた直後に、自分の声の残りを聞き取ったものは無視する
+    if (duplex && heardAt - spokenAt < 4000 && isEcho(norm(text))) {
+      console.log("device ignored (own voice):", text);
+      return;
+    }
+    if (afterBarge) {
+      afterBarge = false;
+      stopListening(false);
+      void speak(text, { heardAt });
+      return;
+    }
     deciding = true;
     try {
       const settings = await getSettings();
@@ -306,7 +401,7 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
 
   ws.on("message", async (data, isBinary) => {
     if (isBinary) {
-      if (!listening || speaking || !stt) return;
+      if (!stt || (speaking ? !duplex : !listening)) return;
       try {
         const pcm = decoder.decode(data as Buffer);
         await stt.write(pcm);
@@ -338,6 +433,7 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     } else if (msg.type === "listen") {
       if (msg.state === "start") {
         if (msg.mode === "auto" || msg.mode === "manual" || msg.mode === "realtime") listenMode = msg.mode;
+        duplex = listenMode === "realtime";
         if (!speaking) startListening();
       } else if (msg.state === "detect") {
         // 持ち上げられた（Sotto 版ファーム）。最初のひと言を話し、そのあと本体が聞き始める
