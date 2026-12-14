@@ -24,14 +24,18 @@ from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnal
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import (
     BotBackchannelFrame,
+    BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     Frame,
     InputAudioRawFrame,
+    InterimTranscriptionFrame,
     InterruptionFrame,
     OutputAudioRawFrame,
     OutputTransportMessageFrame,
     OutputTransportMessageUrgentFrame,
+    TranscriptionFrame,
     TTSStartedFrame,
+    VADUserStartedSpeakingFrame,
 )
 from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
 from pipecat.pipeline.pipeline import Pipeline
@@ -47,6 +51,8 @@ from pipecat.serializers.base_serializer import FrameSerializer
 from pipecat.services.anthropic.llm import AnthropicLLMService, AnthropicThinkingConfig
 from pipecat.services.soniox.stt import SonioxSTTService
 from pipecat.transcriptions.language import Language
+from pipecat.turns.user_start.base_user_turn_start_strategy import BaseUserTurnStartStrategy
+from pipecat.utils.text.word_count import count_spoken_words
 from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import TurnAnalyzerUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPIWebsocketTransport
@@ -101,6 +107,33 @@ class XiaozhiSerializer(FrameSerializer):
         except Exception as e:  # noqa: BLE001
             logger.warning(f"control message: {e}")
         return None
+
+
+class EchoSafeStartStrategy(BaseUserTurnStartStrategy):
+    """話し始めの判定。スピーカーの音がマイクに戻る本体でも、その子が自分の声で止まらないようにする。
+
+    - その子が黙っているとき：声がしたら、すぐ聞き始める（ふつうの VAD と同じ）
+    - その子が話しているとき：声がしただけでは止めない。聞き取った言葉が min_chars 文字以上になったら止める
+    """
+
+    def __init__(self, *, min_chars: int, **kwargs):
+        super().__init__(**kwargs)
+        self._min_chars = min_chars
+        self._bot_speaking = False
+
+    async def process_frame(self, frame: Frame):
+        if isinstance(frame, BotStartedSpeakingFrame):
+            self._bot_speaking = True
+        elif isinstance(frame, BotStoppedSpeakingFrame):
+            self._bot_speaking = False
+        elif isinstance(frame, VADUserStartedSpeakingFrame):
+            if not self._bot_speaking:
+                await self.report_user_turn_started()
+        elif isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)):
+            # 文字起こしで始めるのは、その子が話している最中（割り込み）だけ
+            if self._bot_speaking and count_spoken_words(frame.text) >= self._min_chars:
+                self._bot_speaking = False
+                await self.report_user_turn_started()
 
 
 class BackchannelingStopStrategy(TurnAnalyzerUserTurnStopStrategy):
@@ -221,6 +254,8 @@ async def run_bot(ws: WebSocket, device_id: str):
                 model=os.environ.get("SONIOX_MODEL", "stt-rt-v6"),
                 language_hints=[Language.JA],
                 language_hints_strict=True,
+                # その子が話している文を Soniox に伝えて、マイクに戻ってきた自分の声を聞き取りから除かせる
+                enable_echo_cancellation=os.environ.get("ECHO_CANCEL", "1") == "1",
             ),
         )
         llm = AnthropicLLMService(
@@ -259,6 +294,9 @@ async def run_bot(ws: WebSocket, device_id: str):
                 # 話し終わりの判定：声の調子から「まだ続きそうか」を学習済みのモデル（Smart Turn v3）が判断する。
                 # 続きそうと判断しても、黙ったまま SMART_TURN_STOP_SECS たったら話し終わりとみなす
                 user_turn_strategies=UserTurnStrategies(
+                    # 割り込み：その子が話している間は、声がしただけでは止めない（スピーカーの音がマイクに戻るため）。
+                    # 聞き取った言葉が BARGE_MIN_CHARS 文字以上になったら止める。話していないときは、1文字で聞き始める
+                    start=None if os.environ.get("START") == "default" else [EchoSafeStartStrategy(min_chars=int(os.environ.get("BARGE_MIN_CHARS", "4")))],
                     stop=[
                         BackchannelingStopStrategy(
                             on_incomplete=backchannel,
@@ -283,6 +321,8 @@ async def run_bot(ws: WebSocket, device_id: str):
         async def _assistant_turn(_agg, message):
             state["last_active"] = time.time()
             if message.content:
+                if os.environ.get("DEBUG_CONTEXT"):
+                    logger.info(f"context: {context.get_messages()}")
                 text = message.content + ("…" if message.interrupted else "")
                 logger.info(f"{device_id} {ctx.get('name', 'キャラ')}{'（遮られた）' if message.interrupted else ''}：{text}")
                 await core(http, "POST", "/internal/turn", json={"device": device_id, "role": "assistant", "text": text})
