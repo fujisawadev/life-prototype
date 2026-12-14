@@ -8,6 +8,8 @@ export type Profile = {
     kind: string;
     /** ひとことの背景 */
     background: string;
+    /** この子らしさ：口ぐせ、好き嫌い、癖、やらないこと。はっきり書くほど、無難な相づち役にならない */
+    signature?: string;
   };
   personality: {
     /** やさしさ 1〜5（対人円環の温かさ） */
