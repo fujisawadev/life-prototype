@@ -40,6 +40,11 @@ async function play(voice: Profile["voice"], text: string): Promise<void> {
   await audio.play();
 }
 
+/** 操作の結果（エラーなど）を、その場所のすぐ下に出す */
+function Note({ show, text }: { show: boolean; text: string }) {
+  return show && text ? <p className="rounded-xl bg-[#FFF3CD] px-3 py-2 text-[13px] leading-[1.6] text-ink">{text}</p> : null;
+}
+
 function Section(props: { title: string; sub?: string; children: React.ReactNode }) {
   return (
     <section className="mx-4 mt-8">
@@ -56,6 +61,8 @@ export default function Lab() {
   const [mine, setMine] = useState<VoiceItem[]>([]);
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
+  /** 直前に押した操作（エラーを、その場所のすぐ下に出すため） */
+  const [at, setAt] = useState("");
   const [desc, setDesc] = useState("");
   const [remix, setRemix] = useState(false);
   const [previews, setPreviews] = useState<Preview[]>([]);
@@ -88,11 +95,20 @@ export default function Lab() {
   const strongCount = Object.values(core.axes).filter((v) => Math.abs(v) === 3).length;
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label);
+    setAt(label);
     setNote("");
     try {
       await fn();
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      const m = e instanceof Error ? e.message : String(e);
+      // ElevenLabs の言い分を、わかる言葉にする
+      setNote(
+        /does not include instant voice cloning|paid_plan_required/i.test(m)
+          ? "ElevenLabs のいまのプランでは、録音から声を作れません。ElevenLabs のプランを、Instant Voice Cloning が入っているものに上げてください。"
+          : /missing the permission voice_generation/i.test(m)
+            ? "ElevenLabs の API キーに「ボイス生成」の権限がありません。キーの編集画面で足してください。"
+            : `うまくいきませんでした：${m}`,
+      );
     } finally {
       setBusy("");
     }
@@ -210,6 +226,7 @@ export default function Lab() {
           <button type="button" className="btn w-full" disabled={!!busy || desc.trim().length < 20} onClick={() => void design()}>
             {busy === "design" ? "作っています…（20秒ほど）" : "候補を3つ作る"}
           </button>
+          <Note show={at === "design" || at === "save"} text={note} />
           {previews.map((pv, i) => (
             <div key={pv.id} className="flex items-center gap-2">
               <span className="w-12 text-[13px] text-sub">候補{i + 1}</span>
@@ -223,10 +240,11 @@ export default function Lab() {
         <div className="card space-y-3">
           <p className="text-[15px] font-semibold text-ink">録音から作る</p>
           <p className="text-[13px] leading-[1.6] text-sub">1〜2分の、雑音の少ない録音（m4a・mp3・wav など。ボイスメモの録音もそのまま使えます）。ひとりで話している声が向いています。</p>
-          <input ref={fileRef} type="file" accept="audio/*,video/mp4,.m4a,.mp3,.wav,.aac,.mp4,.mov,.ogg,.flac,.webm,.caf" className="hidden" onChange={(e) => e.target.files?.[0] && void clone(e.target.files[0])} />
+          <input ref={fileRef} type="file" accept="audio/*,video/mp4,.m4a,.mp3,.wav,.aac,.mp4,.mov,.ogg,.flac,.webm,.caf" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void clone(f); }} />
           <button type="button" className="btn btn-ghost w-full" disabled={!!busy} onClick={() => fileRef.current?.click()}>
-            {busy === "clone" ? "声を作っています…" : "録音を選ぶ"}
+            {busy === "clone" ? "録音を送って、声を作っています…（30秒ほど）" : "録音を選ぶ"}
           </button>
+          <Note show={at === "clone"} text={note} />
         </div>
       </Section>
 
@@ -291,6 +309,7 @@ export default function Lab() {
         <button type="button" className="btn w-full" disabled={!!busy} onClick={() => void extras()}>
           {busy === "extras" ? "作っています…（10秒ほど）" : "見本と声の説明を作る"}
         </button>
+        <Note show={at === "extras"} text={note} />
         {core.lines.length > 0 && (
           <div className="card space-y-1.5">
             {core.lines.map((l, i) => (
@@ -341,6 +360,7 @@ export default function Lab() {
           <button type="button" className="btn btn-ghost w-full" disabled={!!busy} onClick={() => void compare()}>
             {busy === "compare" ? "作っています…" : "3段階を作る"}
           </button>
+          <Note show={at === "compare" || at === "talk" || at === "p"} text={note} />
           {blind.map((b, i) => (
             <div key={i} className="flex items-start gap-2">
               <button type="button" className="chip shrink-0" onClick={() => void run("p", () => play(p.voice, b.speech))}>
