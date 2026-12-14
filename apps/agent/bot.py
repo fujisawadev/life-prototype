@@ -71,6 +71,8 @@ class XiaozhiSerializer(FrameSerializer):
 
     def __init__(self, on_control):
         super().__init__()
+        # 相づちを流している間の時刻。この間は、相手が話し続けても再生を止めない
+        self.keep_until = 0.0
         self._decoder = opuslib.Decoder(IN_RATE, 1)
         self._encoder = opuslib.Encoder(OUT_RATE, 1, opuslib.APPLICATION_VOIP)
         self._pending = b""
@@ -80,6 +82,8 @@ class XiaozhiSerializer(FrameSerializer):
         if self.should_ignore_frame(frame):
             return None  # Pipecat のクライアント向けの通知（RTVI）は、本体には送らない
         if isinstance(frame, InterruptionFrame):
+            if time.time() < self.keep_until:
+                return None  # 相づちの最中：相手が話し続けるのは当然なので、止めない
             # 相手に遮られた：たまっている音を捨てて、本体の再生を止める
             self._pending = b""
             return json.dumps({"type": "tts", "state": "stop"})
@@ -156,9 +160,10 @@ class BackchannelingStopStrategy(TurnAnalyzerUserTurnStopStrategy):
 class XiaozhiSpeechState(FrameProcessor):
     """本体に「話し始めた／話し終えた」を知らせる（本体はこれで、話す・聞くを切り替える）。"""
 
-    def __init__(self):
+    def __init__(self, serializer: "XiaozhiSerializer"):
         super().__init__()
         self.speaking = False
+        self._serializer = serializer
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
@@ -170,8 +175,8 @@ class XiaozhiSpeechState(FrameProcessor):
             await self.push_frame(
                 OutputTransportMessageUrgentFrame(message={"type": "tts", "state": "stop"}), FrameDirection.DOWNSTREAM
             )
-        elif isinstance(frame, InterruptionFrame):
-            self.speaking = False  # 止める合図は serializer が送る
+        elif isinstance(frame, InterruptionFrame) and time.time() >= self._serializer.keep_until:
+            self.speaking = False  # 止める合図は serializer が送る（相づちの最中は止めない）
         await self.push_frame(frame, direction)
 
 
@@ -206,6 +211,8 @@ def make_tts(voice: str, gender: str, http: aiohttp.ClientSession):
             voice_id=voice_id,
             model=os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5"),
             sample_rate=OUT_RATE,
+            # 言語を指定しないと、漢字を日本語として読まず、カタコトになる
+            settings=ElevenLabsTTSService.Settings(language=Language.JA),
         )
     from pipecat.services.fish.tts import FishAudioTTSService
 
@@ -239,10 +246,11 @@ async def run_bot(ws: WebSocket, device_id: str):
                 state["last_active"] = time.time()
                 logger.info(f"{device_id}: listen {msg.get('state')} {msg.get('mode', '')}")
 
+        serializer = XiaozhiSerializer(on_control)
         transport = FastAPIWebsocketTransport(
             websocket=ws,
             params=FastAPIWebsocketParams(
-                serializer=XiaozhiSerializer(on_control),
+                serializer=serializer,
                 audio_in_enabled=True,
                 audio_out_enabled=True,
                 audio_out_10ms_chunks=FRAME_MS // 10,
@@ -269,7 +277,7 @@ async def run_bot(ws: WebSocket, device_id: str):
             ),
         )
         tts = make_tts(ctx.get("voice") or "", ctx.get("gender", "f"), http)
-        speech = XiaozhiSpeechState()
+        speech = XiaozhiSpeechState(serializer)
 
         # 相づち：相手が話の途中で息をついたら、短く「うん」と入れる。
         # 続けて入れすぎないように間隔をあける。返事ではないので、会話の記録には入れない
@@ -281,6 +289,7 @@ async def run_bot(ws: WebSocket, device_id: str):
             if not aizuchi or not task or speech.speaking or now - last_aizuchi[0] < float(os.environ.get("AIZUCHI_GAP_SECS", "4")):
                 return
             last_aizuchi[0] = now
+            serializer.keep_until = now + 2.0
             word = random.choice(aizuchi)
             logger.info(f"{device_id} 相づち：{word}")
             await task.queue_frame(BotBackchannelFrame(text=word))
