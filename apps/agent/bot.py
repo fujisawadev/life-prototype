@@ -10,6 +10,7 @@
 import asyncio
 import json
 import os
+import random
 import time
 
 import aiohttp
@@ -22,6 +23,7 @@ from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import (
+    BotBackchannelFrame,
     BotStoppedSpeakingFrame,
     Frame,
     InputAudioRawFrame,
@@ -99,6 +101,23 @@ class XiaozhiSerializer(FrameSerializer):
         except Exception as e:  # noqa: BLE001
             logger.warning(f"control message: {e}")
         return None
+
+
+class BackchannelingStopStrategy(TurnAnalyzerUserTurnStopStrategy):
+    """話し終わりの判定に、相づちのきっかけを足したもの。
+
+    相手が息をついたとき、Smart Turn が「まだ続きそう」と判断したら on_incomplete を呼ぶ。
+    「話し終わった」と判断したときは呼ばない（そのときは返事が始まる）。
+    """
+
+    def __init__(self, *, on_incomplete, **kwargs):
+        super().__init__(**kwargs)
+        self._on_incomplete = on_incomplete
+
+    async def _handle_vad_user_stopped_speaking(self, frame):
+        await super()._handle_vad_user_stopped_speaking(frame)
+        if not self._turn_complete:
+            await self._on_incomplete()
 
 
 class XiaozhiSpeechState(FrameProcessor):
@@ -215,6 +234,21 @@ async def run_bot(ws: WebSocket, device_id: str):
             ),
         )
         tts = make_tts(ctx.get("voice") or "", ctx.get("gender", "f"), http)
+        speech = XiaozhiSpeechState()
+
+        # 相づち：相手が話の途中で息をついたら、短く「うん」と入れる。
+        # 続けて入れすぎないように間隔をあける。返事ではないので、会話の記録には入れない
+        aizuchi = [a for a in os.environ.get("AIZUCHI", "うん,うんうん,うん…,へえ,ふんふん").split(",") if a]
+        last_aizuchi = [0.0]
+
+        async def backchannel():
+            now = time.time()
+            if not aizuchi or not task or speech.speaking or now - last_aizuchi[0] < float(os.environ.get("AIZUCHI_GAP_SECS", "4")):
+                return
+            last_aizuchi[0] = now
+            word = random.choice(aizuchi)
+            logger.info(f"{device_id} 相づち：{word}")
+            await task.queue_frame(BotBackchannelFrame(text=word))
 
         context = LLMContext()
         pair = LLMContextAggregatorPair(
@@ -226,7 +260,8 @@ async def run_bot(ws: WebSocket, device_id: str):
                 # 続きそうと判断しても、黙ったまま SMART_TURN_STOP_SECS たったら話し終わりとみなす
                 user_turn_strategies=UserTurnStrategies(
                     stop=[
-                        TurnAnalyzerUserTurnStopStrategy(
+                        BackchannelingStopStrategy(
+                            on_incomplete=backchannel,
                             turn_analyzer=LocalSmartTurnAnalyzerV3(
                                 params=SmartTurnParams(stop_secs=float(os.environ.get("SMART_TURN_STOP_SECS", "2.0")))
                             )
@@ -236,7 +271,6 @@ async def run_bot(ws: WebSocket, device_id: str):
             ),
         )
         user_agg, assistant_agg = pair.user(), pair.assistant()
-        speech = XiaozhiSpeechState()
 
         @user_agg.event_handler("on_user_turn_stopped")
         async def _user_turn(_agg, _strategy, message):
