@@ -113,6 +113,8 @@ export type CharacterState = {
   doing?: { what: string; where: string };
   /** 生活：どの世界時刻まで生活を進めたか（旧版。使わない） */
   lifeUntil?: string;
+  /** 部屋：最後に外から出来事が来た時刻と種類 */
+  worldEvent?: { at: string; kind: string };
   /** 自律：最後に起きた時刻（ISO） */
   heartbeatAt?: string;
   /** 内側の状態（体・心・関係）。inner.ts が動かす */

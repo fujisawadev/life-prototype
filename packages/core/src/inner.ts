@@ -5,6 +5,7 @@ import { q } from "./db";
 import type { Profile } from "./types";
 import type { Soul } from "./worlds";
 import { coreBlock } from "./persona";
+import { describeNeeds, needsOf } from "./concerns";
 
 /**
  * キャラの内側の状態と、それを自動で動かす仕組み。
@@ -55,7 +56,8 @@ export const DEFAULT_INNER = (): Inner => ({
  * 気質：性格の芯が、内側の「動き方」を決める（性格を、返事の口調だけにしないため）。
  * - 明るい⇔暗い：気分が戻っていく先（平常値）と、ふだんの高ぶり
  * - 落ち着いている⇔揺れやすい：出来事で気分が動く大きさと、戻る速さ
- * - 温かい⇔冷たい：人恋しさのたまりやすさ
+ * - 人恋しさのたまりやすさは、温かさではなく「つながりたい欲求の強さ」から（concerns.ts の needsOf）。
+ *   温かく接するかどうかは、内側の動き方ではなく、構え×いまの余裕×関係の結果（stanceNow）
  * - 引っぱる⇔合わせる：自分から話しかけたくなる強さ
  * 芯のないキャラは、これまでと同じ値になる。
  */
@@ -76,13 +78,13 @@ export type Temperament = {
 export function temperamentOf(profile?: Profile): Temperament {
   const a = profile?.core?.axes;
   const c = (v: number | undefined) => Math.max(-3, Math.min(3, Math.round(v ?? 0)));
-  const bright = c(a?.bright), steady = c(a?.steady), warm = c(a?.warm), lead = c(a?.lead);
+  const bright = c(a?.bright), steady = c(a?.steady), lead = c(a?.lead);
   return {
     baseValence: 10 + 15 * bright, // 暗すぎる -35 〜 明るすぎる +55
     baseArousal: 40 + 6 * bright - 4 * steady,
     reactivity: 1 - 0.25 * steady, // 落ち着きすぎ 0.25 〜 揺れすぎ 1.75
     recovery: 0.06 * (steady < 0 ? 1 - 0.5 * steady : 1), // 揺れやすい子は、戻るのも速い（すねて、すぐけろっとする）
-    socialRate: 2.5 * (1 + 0.2 * warm),
+    socialRate: 2.5 * needsOf(profile).connect,
     initiative: Math.max(0.25, 1 + 0.25 * lead),
   };
 }
@@ -179,9 +181,35 @@ export function stageOf(inner: Inner): number {
   return s >= 80 ? 4 : s >= 60 ? 3 : s >= 40 ? 2 : s >= 20 ? 1 : 0;
 }
 
-export function describeRelation(inner: Inner): string {
+export function describeRelation(inner: Inner, reasons: string[] = []): string {
   const r = inner.relation;
-  return `相手への信頼 ${lv(r.trust)}（${r.trust}）、親しみ ${lv(r.closeness)}（${r.closeness}）、そばにいる安心 ${lv(r.comfort)}（${r.comfort}）。関係の段階：${STAGE_LABELS[stageOf(inner)]}。${STAGE_NOW[stageOf(inner)]}`;
+  const why = reasons.length ? `\nこの関係になった理由（最近の出来事。古い順）：\n${reasons.map((x) => `- ${x}`).join("\n")}` : "";
+  return `相手への信頼 ${lv(r.trust)}（${r.trust}）、親しみ ${lv(r.closeness)}（${r.closeness}）、そばにいる安心 ${lv(r.comfort)}（${r.comfort}）。関係の段階：${STAGE_LABELS[stageOf(inner)]}。${STAGE_NOW[stageOf(inner)]}${why}`;
+}
+
+/**
+ * いまの、相手への出方。温かく接するかどうかは、性格の値そのものではなく、
+ * 構え（気づかいの傾向）× いまの余裕（元気と気分）× 相手との関係 から出てくる結果。
+ * 余裕がふつうのときは何も足さない（そのときは、芯に書かれた構えのままに出る）。
+ */
+export function stanceNow(profile: Profile | undefined, inner: Inner): string {
+  const warm = Math.max(-3, Math.min(3, Math.round(profile?.core?.axes.warm ?? 0)));
+  const bright = Math.max(-3, Math.min(3, Math.round(profile?.core?.axes.bright ?? 0)));
+  const margin = (inner.body.energy - 50) / 100 + inner.mind.valence / 100; // およそ -1.5〜1.5
+  const stage = stageOf(inner);
+  if (margin <= -0.45) {
+    return warm >= 2
+      ? "いまは余裕がない。それでも相手を気づかおうとするが、言葉が続かず、いつもより世話を焼けない。"
+      : warm <= -2
+        ? "いまは余裕がない。いつも以上にそっけなく、相手の話に付き合う気力がない。"
+        : "いまは余裕がない。自分のことで手いっぱいで、相手への気づかいが、いつもより減る。";
+  }
+  if (margin >= 0.45) {
+    if (warm <= -2) return "いまは機嫌がいいので、いつもよりは相手の話に付き合う。ただ、べたべたはしない。";
+    if (stage <= 1) return bright >= 1 ? "いまは機嫌がよく、まだ遠慮のある相手にも、気さくに出る。" : "いまは機嫌がよく、まだ遠慮のある相手にも、いつもより少しだけ柔らかい。";
+    return "いまは機嫌がよく、相手に、いつもより気前がいい。相手のことを面白がり、ほめ言葉も出やすい。";
+  }
+  return "";
 }
 
 // ---- 心に近い層：受け止め ----
@@ -198,6 +226,9 @@ const Appraisal = z.object({
   trustDelta: z.number().describe("相手への信頼の変化。-10〜10。相手との会話がなければ0"),
   closenessDelta: z.number().describe("相手への親しみの変化。-10〜10。会話がなければ0"),
   comfortDelta: z.number().describe("相手のそばにいる安心の変化。-10〜10。会話がなければ0"),
+  relationWhy: z
+    .string()
+    .describe("関係が動いた理由を1文で。相手の、どの言動で、どう動いたか（例：「落ち込んでいたとき、黙って聞いてくれたので、安心が増えた」）。関係がほとんど動かなければ空文字"),
 });
 
 /**
@@ -211,7 +242,7 @@ export async function appraise(args: {
   inner: Inner;
   happened: string;
   withUser: boolean;
-}): Promise<{ inner: Inner; label: string; why: string } | undefined> {
+}): Promise<{ inner: Inner; label: string; why: string; relationWhy: string; relationDelta: { trust: number; closeness: number; comfort: number } } | undefined> {
   const { profile: p, inner } = args;
   const prompt = `あなたは「${args.name}」の心の中で、出来事への気持ちの動きを決める係です。セリフは書きません。
 
@@ -219,7 +250,9 @@ export async function appraise(args: {
 - ${p.identity.age}。${p.identity.kind}。${p.identity.background}
 ${p.core ? coreBlock({ ...p.core, lines: [] }) : `- 性格：${p.personality.notes}（やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5）`}
 - 存在：${args.soul.being}
-- 欲求：${args.soul.drives.join("／")}
+- 欲求（強さがこの子の個性）：
+${describeNeeds(p)}
+- 関心：${args.soul.drives.join("／")}
 
 # 出来事の前の状態
 ${describeInner(inner)}
@@ -249,12 +282,17 @@ ${args.withUser ? "- 関係（信頼・親しみ・安心）は、この会話�
   next.mind.arousal = clamp(next.mind.arousal + lim(a.arousalDelta, 30) * temp.reactivity);
   next.mind.label = a.label;
   next.mind.why = a.why;
+  const relationDelta = { trust: 0, closeness: 0, comfort: 0 };
   if (args.withUser) {
-    next.relation.trust = clamp(next.relation.trust + lim(a.trustDelta, 10));
-    next.relation.closeness = clamp(next.relation.closeness + lim(a.closenessDelta, 10));
-    next.relation.comfort = clamp(next.relation.comfort + lim(a.comfortDelta, 10));
+    relationDelta.trust = lim(a.trustDelta, 10);
+    relationDelta.closeness = lim(a.closenessDelta, 10);
+    relationDelta.comfort = lim(a.comfortDelta, 10);
+    next.relation.trust = clamp(next.relation.trust + relationDelta.trust);
+    next.relation.closeness = clamp(next.relation.closeness + relationDelta.closeness);
+    next.relation.comfort = clamp(next.relation.comfort + relationDelta.comfort);
   }
-  return { inner: next, label: a.label, why: a.why };
+  const moved = Math.abs(relationDelta.trust) + Math.abs(relationDelta.closeness) + Math.abs(relationDelta.comfort) >= 3;
+  return { inner: next, label: a.label, why: a.why, relationWhy: args.withUser && moved ? (a.relationWhy ?? "").trim() : "", relationDelta };
 }
 
 // ---- 保存 ----

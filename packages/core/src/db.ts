@@ -130,6 +130,40 @@ create table if not exists requests (
   created_at timestamptz default now(),
   done_at timestamptz
 );
+-- 気がかり（2026-12-14）。出来事から生まれ、済んだら消える。source は出どころ（誰から聞いたか）
+create table if not exists concerns (
+  id serial primary key,
+  character_id text references characters(id),
+  about text not null,
+  text text not null,
+  origin text not null default '',
+  source text not null default 'self',
+  need text not null default 'connect',
+  weight int not null default 2,
+  ripe_at timestamptz,
+  status text not null default 'open',
+  outcome text,
+  session_id int,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  settled_at timestamptz
+);
+create index if not exists concerns_char_open on concerns (character_id, status);
+-- その子の部屋にある物（2026-12-14）。物が「できること」を出し、やりかけは state と progress に残る
+create table if not exists things (
+  id serial primary key,
+  character_id text references characters(id),
+  name text not null,
+  about text not null default '',
+  affords jsonb not null default '[]',
+  hard real not null default 0.4,
+  state text not null default '',
+  progress int not null default 0,
+  status text not null default 'here',
+  used_at timestamptz,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
 `;
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -201,8 +235,18 @@ export function ensureSchema(): Promise<void> {
   return ready;
 }
 
+/**
+ * 時計のずれ（ミリ秒）。暮らしの試験（scripts/life-sim.mts）で日を進めるためだけに使う。
+ * ふだんは 0 で、何も変わらない。
+ */
+let clockOffsetMs = 0;
+export function setClockOffset(ms: number): void {
+  clockOffsetMs = ms;
+}
+
 export async function q<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
   await ensureSchema();
+  if (clockOffsetMs) sql = sql.replace(/\bnow\(\)/g, `(now() + interval '${Math.round(clockOffsetMs)} milliseconds')`);
   const r = await pool_().query(sql, params);
   return r.rows as T[];
 }
@@ -211,6 +255,8 @@ export async function getSettings(): Promise<Settings> {
   const rows = await q<{ key: string; value: unknown }>(`select key, value from settings`);
   const s = { ...DEFAULT_SETTINGS } as Record<string, unknown>;
   for (const r of rows) s[r.key] = r.value;
+  // 返事のモデルは、環境変数で上書きできる（モデルの比較・切り替え用）
+  if (process.env.SOTTO_REPLY_MODEL) s.model = process.env.SOTTO_REPLY_MODEL;
   return s as Settings;
 }
 

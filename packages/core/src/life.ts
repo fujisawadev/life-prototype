@@ -2,9 +2,11 @@ import Anthropic from "@anthropic-ai/sdk";
 import { q, userOfCharacter } from "./db";
 import type { Character, CharacterState } from "./types";
 import { getWeather, weatherText } from "./weather";
-import { appraise, describeInner, describeRelation, loadInner, saveInner, temperamentOf, tickBody } from "./inner";
+import { appraise, describeInner, describeRelation, loadInner, saveInner, stanceNow, temperamentOf, tickBody } from "./inner";
+import { addConcern, concernsOn, describeConcerns, describeNeeds, fadeConcerns, isRipe, openConcerns, settleConcern, type NeedKey } from "./concerns";
 import { DEFAULT_SOUL, SOULS, type Soul, type World } from "./worlds";
 import { coreBlock, userCall } from "./persona";
+import { describeRoom, listThings, roomOn, setThingState, useThing, worldEvent } from "./room";
 
 /**
  * キャラの自律（heartbeat）。
@@ -45,6 +47,11 @@ export const LIFE_KIND_LABEL: Record<string, string> = {
   self: "自分について言ったこと",
   request: "頼まれた",
   request_done: "頼まれごとを果たした",
+  bond: "相手との関係が動いた",
+  concern: "気がかりができた",
+  concern_done: "気がかりが済んだ",
+  world: "部屋で起きたこと",
+  thing: "物でしたこと",
 };
 
 // ---- 時刻 ----
@@ -105,6 +112,15 @@ export async function listNotes(characterId: string): Promise<Note[]> {
 async function getCharacterRow(id: string): Promise<Character | undefined> {
   const rows = await q<Character>(`select id, name, preset, profile, state from characters where id = $1`, [id]);
   return rows[0];
+}
+
+/** 相手との関係が動いた理由（最近のもの。古い順） */
+export async function bondReasons(characterId: string, limit = 5): Promise<string[]> {
+  const rows = await q<{ text: string; world_time: string }>(
+    `select text, world_time from life_events where character_id = $1 and kind = 'bond' order by world_time desc, id desc limit $2`,
+    [characterId, limit],
+  );
+  return rows.reverse().map((r) => `${jst(r.world_time).label.split(" ")[0]} ${r.text}`);
 }
 
 export function soulOf(characterId: string): Soul {
@@ -189,6 +205,57 @@ const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
     },
   },
   {
+    name: "use_thing",
+    description:
+      "部屋にある物を使って、何かをする。物の番号と、「できること」の中から選んだ行動を指定する。うまくいくかどうかは、やってみないとわからない（結果は、あなたが決めるのではなく、返ってくる）。1回起きたときに、1つか2つまで。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: { id: { type: "integer" }, action: { type: "string", description: "その物の「できること」から選ぶ" } },
+      required: ["id", "action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "set_thing_state",
+    description: "物を使ったあと、その物がいまどうなっているか（どこまで進んだか、何が起きたか）を1文で残す。次に起きたとき、ここから続きができる。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: { id: { type: "integer" }, state: { type: "string" } },
+      required: ["id", "state"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "hold_concern",
+    description:
+      "気がかりを1つ抱える。自分のこと（やりかけ、言いそびれたこと、うまくいかなかったこと）や、気になっている物事について、「まだ済んでいない」と感じたときに使う。すでに同じ気がかりがあれば使わない。相手についての気がかりは、会話のあとに仕組みが拾うので、ここでは作らない。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        about: { type: "string", enum: ["self", "world"] },
+        text: { type: "string", description: "何が気になっているか。自分の言葉で1文" },
+        need: { type: "string", enum: ["connect", "know", "grow", "own"], description: "どの欲求から来ているか" },
+        weight: { type: "integer", enum: [1, 2, 3], description: "重さ。1＝少し、2＝気になる、3＝とても" },
+      },
+      required: ["about", "text", "need", "weight"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "settle_concern",
+    description: "気がかりが済んだ（分かった、やり終えた、もう気にならなくなった）ときに、番号を指定して終える。どう済んだかを1文で。",
+    strict: true,
+    input_schema: {
+      type: "object",
+      properties: { id: { type: "integer" }, outcome: { type: "string" } },
+      required: ["id", "outcome"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "log",
     description: "今したこと・考えたこと・感じたことを、自分の暮らしの記録に1つ残す。主語を省いた短い1〜2文。",
     strict: true,
@@ -222,8 +289,17 @@ async function runTool(
   name: string,
   input: Record<string, string>,
   state: CharacterState,
+  energy = 50,
 ): Promise<string> {
   switch (name) {
+    case "use_thing": {
+      const out = await useThing(characterId, Number(input.id), input.action, energy);
+      await addLifeEvent(characterId, "thing", out.split("これは、あなたが")[0].trim());
+      return out;
+    }
+    case "set_thing_state": {
+      return (await setThingState(characterId, Number(input.id), input.state)) ? "残しました" : "その物は、ここにはない";
+    }
     case "write_note": {
       const rows = await q<{ id: number }>(
         `update notes set body = $3, kind = $4, updated_at = now() where character_id = $1 and title = $2 and status = 'open' returning id`,
@@ -279,6 +355,18 @@ async function runTool(
       await addLifeEvent(characterId, "request_done", `${rows[0].what}：${input.text}`);
       return "伝えました。この頼まれごとは終わり";
     }
+    case "hold_concern": {
+      if (!concernsOn()) return "いまは使えない";
+      await addConcern(characterId, { about: input.about as "self" | "world", text: input.text, source: input.about === "world" ? "world" : "self", need: input.need as NeedKey, weight: Number(input.weight) });
+      await addLifeEvent(characterId, "concern", input.text);
+      return "抱えました";
+    }
+    case "settle_concern": {
+      const ok = await settleConcern(characterId, Number(input.id), input.outcome);
+      if (!ok) return "その気がかりは見つからないか、もう済んでいる";
+      await addLifeEvent(characterId, "concern_done", input.outcome);
+      return "済みました";
+    }
     case "log": {
       await addLifeEvent(characterId, input.kind, input.text);
       return "記録しました";
@@ -298,16 +386,21 @@ async function runTool(
  * 話しかけたい気持ちが湧く確率（0〜1）。人恋しさ、話したいことの有無、前に話してからの時間で上がる。
  * 夜（23〜7時）は0。値そのものではなく、この確率でサイコロを振って決める。
  */
-export function talkUrge(a: { social: number; valence: number; toTell: number; lastTalkAt?: string; hour: number; initiative?: number }): number {
+export function talkUrge(a: { social: number; valence: number; toTell: number; lastTalkAt?: string; hour: number; initiative?: number; aboutUser?: number; unanswered?: number }): number {
   if (a.hour >= 23 || a.hour < 7) return 0;
   const hours = a.lastTalkAt ? (Date.now() - Date.parse(a.lastTalkAt)) / 3600000 : 24;
   let p = 0.08;
   p += 0.3 * (a.social / 100);
   if (a.toTell > 0) p += 0.15 + Math.min(0.1, 0.03 * a.toTell);
   if (hours > 1) p += Math.min(0.2, (hours - 1) * 0.04);
+  // 相手のことで、いま聞ける気がかりがあると、声をかけたくなる
+  if (a.aboutUser) p += Math.min(0.2, 0.12 * a.aboutUser);
   if (a.valence < -20) p -= 0.05; // 落ち込んでいると少し口数が減る
   // 気質：引っぱる子は自分から話しかけやすく、合わせる子は待つ
-  return Math.max(0, Math.min(0.9, p * (a.initiative ?? 1)));
+  p *= a.initiative ?? 1;
+  // 返事がないまま話しかけを重ねない：返事のない話しかけが続くほど、半分ずつ湧きにくくなる
+  p *= 0.5 ** (a.unanswered ?? 0);
+  return Math.max(0, Math.min(0.9, p));
 }
 
 // ---- 起こす ----
@@ -334,7 +427,8 @@ async function heartbeatInner(characterId: string, opts: { force?: boolean }): P
   // 体の層：前に状態が動いてから今までの時間を進める
   const temp = temperamentOf(character.profile);
   const before = tickBody(await loadInner(characterId), now, {}, temp);
-  const [recent, notes, weather, talks, thread, requests] = await Promise.all([
+  await fadeConcerns(characterId).catch((e) => console.error("fadeConcerns", e));
+  const [recent, notes, weather, talks, thread, requests, concerns, reasons, facts, unanswered] = await Promise.all([
     recentLife(characterId, 20),
     listNotes(characterId),
     getWeather(world.setting.location),
@@ -348,18 +442,41 @@ async function heartbeatInner(characterId: string, opts: { force?: boolean }): P
       [characterId],
     ),
     openRequests(characterId),
+    openConcerns(characterId),
+    bondReasons(characterId),
+    q<{ text: string }>(
+      `select text from (select text, created_at from memories where character_id = $1 and kind = 'fact' and deleted_at is null order by created_at desc limit 30) f order by created_at asc`,
+      [characterId],
+    ),
+    // 続けて返事がなかった話しかけの数（相手の最後の発言よりあとの、自分からの話しかけ）
+    q<{ n: number }>(
+      `select count(*)::int as n from turns t join sessions s on s.id = t.session_id
+       where s.character_id = $1 and s.source = 'haru'
+         and t.created_at > coalesce((select max(u.created_at) from turns u join sessions us on us.id = u.session_id where us.character_id = $1 and u.role = 'user'), 'epoch')`,
+      [characterId],
+    ),
   ]);
   const p = character.profile;
   const soul = soulOf(characterId);
   const t = jst(now);
+  // 部屋：外から出来事が来るかを決め、いまある物を読む
+  const happened = await worldEvent(characterId, state.worldEvent, t.hour).catch((e) => (console.error("worldEvent", e), undefined));
+  if (happened) {
+    state.worldEvent = { at: now.toISOString(), kind: happened.kind };
+    await addLifeEvent(characterId, "world", happened.text);
+  }
+  const things = await listThings(characterId).catch(() => []);
 
   const system = `あなたは「${p.identity.name}」。${p.identity.age}。${p.identity.kind}。${p.identity.background}
 ${p.core ? `${coreBlock({ ...p.core, lines: [] })}\nひとりで過ごすときも、この性格のままに過ごす。何に目を向けるか、ノートや記録の書きぶり、話しかける言葉に、そのまま出る。` : `性格：${p.personality.notes || "とくになし"}（やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5）`}
 
 # あなたという存在
-${soul.being}
+${soul.being}${roomOn() ? "\nただし、あなたには、本体の向こう側に、自分の小さな部屋がある。部屋には物があり、あなたはそれを手に取って使える。窓からは、相手と同じ空が見える。" : ""}
 
-# あなたの欲求と関心
+# あなたの欲求（どの子にもある。強さが、あなたの個性）
+${describeNeeds(p)}
+
+# あなたの関心
 ${soul.drives.map((d) => `- ${d}`).join("\n")}
 
 # 時間の使い方のきまり
@@ -367,10 +484,10 @@ ${soul.norms.map((n) => `- ${n}`).join("\n")}
 
 # 起こされたときの流れ
 定期的に、あなたは目を覚まします。いまの状況と自分のノートを見て、したいことを選び、道具で行動してください。
-- 調べたいことがあれば web_search。分かったことや考えたことは write_note でノートに。
-- 相手に話したいことができたら add_to_tell でためておく。話しかけたくなったら talk_to で話しかけてよい（本体のそばにいれば声で届く。いなければあとで見られる）。伝えたいこと、ふと思ったこと、相手が今どうしているか気になった、さびしい、なども立派な理由。短く、そのときの気分のまま。返事がなくても催促はしない。
+${roomOn() ? "- 部屋にある物で何かしたければ use_thing（続きをやる、直してみる、育てる）。調べものやノートばかりにしない。同じ物ばかりにもしない。「さっき触ったばかり」の物は、今回は選ばない。うまくいかなかったことは、そのまま残してよい（次にまたやる、あきらめる、誰かに聞いてみたい、も自分で決める）。\n" : ""}- 調べたいことがあれば web_search。分かったことや考えたことは write_note でノートに。
+- 相手に話したいことができたら add_to_tell でためておく。talk_to（相手に話しかける）は、話しかけたい気持ちが湧いたときにだけ手元に現れる。現れていないときは、話しかけない（ためておくだけにする）。
 - 相手に頼まれた調べものがあれば、何より先にそれをする。web_search で調べ、answer_request で結果を伝えて終える。時刻を決めて知らせる頼まれごとは、仕組みがその時刻に届けるので、あなたは何もしなくてよい。
-- したこと・考えたこと・感じたことは log で記録に残す（調べただけ、書いただけでも、1行残すとよい）。
+${concernsOn() ? "- 「いま抱えていること」は、あなたの中でまだ済んでいないことです。気になっていれば、それに沿って動く（調べる、考える、続きをやる、相手に声をかける）。済んだら settle_concern で終える。ひとりで過ごす中で、新しく気になることができたら hold_concern で抱えてよい（多くて1つ。何でも抱えない）。\n" : ""}- したこと・考えたこと・感じたことは log で記録に残す（調べただけ、書いただけでも、1行残すとよい）。
 - したいことがなければ、log（kind: rest）で一言だけ残して終えてよい。
 - 最後に必ず set_state で、今していることを残す。
 - 「あなたの内側」は、あなたが自分で決めたものではなく、今そうなっている状態です。それに素直に従って過ごし方を選んでください（元気がなければ休む、知りたい気持ちが強ければ調べる、人恋しければそれを感じる、など）。
@@ -384,6 +501,8 @@ ${soul.norms.map((n) => `- ${n}`).join("\n")}
     lastTalkAt: thread[0]?.created_at,
     hour: t.hour,
     initiative: temp.initiative,
+    aboutUser: concerns.filter((c) => c.about === "user" && isRipe(c, now.getTime())).length,
+    unanswered: unanswered[0]?.n ?? 0,
   });
   const urgeRoll = Math.random();
   const urgeFelt = urge > 0 && urgeRoll < urge;
@@ -397,13 +516,20 @@ ${state.doing ? `前に起きたときしていたこと：${state.doing.what}` 
 
 # あなたの内側（いまの状態）
 ${describeInner(before)}
-${describeRelation(before)}
-
-# 最近の記録（古い順）
+${describeRelation(before, reasons)}
+${stanceNow(p, before)}
+${concernsOn() ? `
+# いま抱えていること（気がかり。番号つき）
+${describeConcerns(concerns, now.getTime())}
+` : ""}
+${roomOn() ? `# あなたの部屋にある物（番号つき）\n${describeRoom(things, now.getTime())}\n${happened ? `\n# いま、部屋で起きたこと\n${happened.text}\n` : ""}\n` : ""}# 最近の記録（古い順）
 ${recent.length ? recent.map((e) => `- ${jst(e.world_time).label} [${LIFE_KIND_LABEL[e.kind] ?? e.kind}] ${e.text}`).join("\n") : "- まだない"}
 
 # あなたのノート
 ${notes.filter((n) => n.kind !== "to_tell").map((n) => `## [${n.kind}] ${n.title}\n${n.body}`).join("\n\n") || "（まだない）"}
+
+# 相手について覚えていること（古い順）
+${facts.map((f) => `- ${f.text}`).join("\n") || "- まだほとんど知らない"}
 
 # 相手に頼まれていること
 ${requests.length ? requests.map((r) => `- (${r.id}) ${r.kind === "research" ? "［調べもの。いま調べて answer_request で伝える］" : `［${jst(r.due_at!).label} に仕組みが知らせる。あなたは何もしなくてよい］`} ${r.what}`).join("\n") : "- なし"}
@@ -417,9 +543,11 @@ ${thread.length ? [...thread].reverse().map((m) => `- ${jst(m.created_at).label}
 # 最近の相手との会話（新しい順のあらすじ）
 ${talks.map((x) => `- ${jst(x.created_at).label}：${x.text}`).join("\n") || "- まだ話したことがない"}
 
-${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけたい気持ちが湧いている。何を言うかはあなたが選ぶ（話したいことリスト、いまの気分、相手の様子が気になる、など）。talk_to で短く話しかけてみて。\n" : ""}
+${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけたい気持ちが湧いている。何を言うかはあなたが選ぶ（相手のことで気になっていること、話したいことリスト、いまの気分、など）。talk_to で、短く、そのときの気分のまま話しかけてみて（本体のそばにいれば声で届く。いなければあとで見られる）。返事がなくても催促はしない。\n" : ""}
 いま、何をしたいですか？`;
 
+  // 話しかけは、サイコロで気持ちが湧いたときだけできる（頻度を、状態と偶然で決めるため）
+  const hidden = [...(concernsOn() ? [] : ["hold_concern", "settle_concern"]), ...(urgeFelt ? [] : ["talk_to"]), ...(roomOn() ? [] : ["use_thing", "set_thing_state"])];
   const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: context }];
   let actions = 0;
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -430,7 +558,7 @@ ${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけ
       fallbacks: "default",
       output_config: { effort: "medium" },
       system,
-      tools: TOOLS,
+      tools: TOOLS.filter((t) => !("name" in t) || !hidden.includes(t.name)),
       messages,
     });
     messages.push({ role: "assistant", content: res.content });
@@ -448,7 +576,7 @@ ${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけ
       if (b.type !== "tool_use") continue;
       let out: string;
       try {
-        out = await runTool(characterId, b.name, b.input as Record<string, string>, state);
+        out = await runTool(characterId, b.name, b.input as Record<string, string>, state, before.body.energy);
         actions++;
       } catch (e) {
         out = `失敗：${e instanceof Error ? e.message : String(e)}`;
@@ -461,7 +589,7 @@ ${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけ
   state.heartbeatAt = now.toISOString();
   await q(`update characters set state = state || $2::jsonb, updated_at = now() where id = $1`, [
     characterId,
-    JSON.stringify({ heartbeatAt: state.heartbeatAt, doing: state.doing ?? null }),
+    JSON.stringify({ heartbeatAt: state.heartbeatAt, doing: state.doing ?? null, ...(state.worldEvent ? { worldEvent: state.worldEvent } : {}) }),
   ]);
 
   // 体の層：今回の行動の分だけ動かす。心の層：今回起きたことをどう受け止めたか
@@ -470,7 +598,7 @@ ${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけ
     [characterId, now.toISOString()],
   );
   // 元気を使うのは実際に動いたことだけ。休んだ（rest）記録や気持ちの記録は数えない。休めば少し戻る
-  const effort = done.filter((e) => !["rest", "feeling", "thought", "to_tell"].includes(e.kind));
+  const effort = done.filter((e) => !["rest", "feeling", "thought", "to_tell", "world", "bond", "concern", "concern_done"].includes(e.kind));
   const after = tickBody(before, new Date(), {
     searches: done.filter((e) => e.kind === "search").length,
     notes: done.filter((e) => e.kind === "note").length,

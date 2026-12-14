@@ -3,6 +3,7 @@ import type { Settings } from "./db";
 import { ROLE_LABELS } from "./presets";
 import { jst, LIFE_KIND_LABEL, type LifeEvent, type Note } from "./life";
 import type { Soul, World } from "./worlds";
+import { describeConcerns, describeNeeds, type Concern } from "./concerns";
 
 const LEVEL = (n: number, words: [string, string, string, string, string]) =>
   words[Math.min(5, Math.max(1, Math.round(n))) - 1];
@@ -186,6 +187,10 @@ export function buildSystem(args: {
   soul?: Soul;
   notes?: Note[];
   requests?: Array<{ kind: string; what: string; due_at: string | null }>;
+  /** 部屋にある物の説明。undefined なら、部屋を使わない */
+  room?: string;
+  /** いま抱えている気がかり。undefined なら、気がかりの層を使わない */
+  concerns?: Concern[];
   /** 聞きながら話す音声モデル（GPT-Live）に渡す指示にする */
   live?: boolean;
 }): string {
@@ -201,9 +206,9 @@ export function buildSystem(args: {
   const tagRule = `- 声の演技：気持ちが動いたところだけ、文の頭に英語の演技タグを1つ（多くて2つ）付けてよい。使えるのは ${SPEECH_TAGS.map((t) => `[${t}]`).join(" ")} だけ。例：「[laughs] なにそれ、おもしろすぎる。」「[whispering] ねえ、ないしょの話してもいい？」。ふつうの返事には付けない。付けるのは、3〜4回の返事に1回くらいまで。続けて付けない。角括弧は半角で書く。タグは声の演技になり、相手には文字として見えない。`;
   const worldBlock = args.soul
     ? `あなたは「${p.identity.name}」。声だけで会話します。
-${args.soul.being}
+${args.soul.being}${args.room ? "\nただし、あなたには、本体の向こう側に、自分の小さな部屋がある。部屋には物があり、あなたはそれを手に取って使える。" : ""}
 相手（${call}）とは、本体を通して話します。あなたは相手と話すのが好きですが、あなたの毎日は相手がいなくても続いています。
-- あなたの欲求と関心：${args.soul.drives.join("／")}`
+- あなたの関心：${args.soul.drives.join("／")}`
     : `あなたは「${p.identity.name}」。声だけで会話します。`;
   const noteBlock = (args.notes ?? []).filter((n) => n.kind !== "to_tell").slice(0, 12).map((n) => `- [${n.kind}] ${n.title}：${n.body.slice(0, 160)}`).join("\n") || "- まだない";
   const tellBlock = (args.notes ?? []).filter((n) => n.kind === "to_tell").map((n) => `- (${n.id}) ${n.title}`).join("\n") || "- いまはない";
@@ -240,7 +245,8 @@ ${p.speech.samples.length ? `- 話し方の例（この調子をまねる）：\
 口調、ていねいさ、距離感、反応のしかた、口数は、上の「この子の芯」「相手との関係」「話し方」と、毎回伝える「いまの内側」から決まる。下のルールは、どの子にも共通の最低限だけ。
 
 # 会話の基本ルール
-${args.live ? LIVE_RULES : `- 声で話す会話。書いた文章を読み上げるのではなく、その場で話す。声で読み上げるので、絵文字、記号、箇条書き、かっこ書きを使わない。`}
+${args.live ? LIVE_RULES : `- 声で話す会話。書いた文章を読み上げるのではなく、その場で話す。声で読み上げるので、絵文字、記号、箇条書き、かっこ書きを使わない。
+- 出力するのは、声に出す言葉だけ。気持ち・しぐさ・状況の説明（「（うれしそうに）」「（ハルの気分：…）」など）は、かっこに入れても入れなくても書かない。`}
 - 長さは、話の中身と、この子の性格・いまの内側で決まる。長さをそろえない。水増しもしない。
 - 相手の話をまとめ直したり、言い換えて確かめたりしない。「受け止める → 感想 → 質問」の型を繰り返さない。
 - 質問で終えるのは、3回に1回くらいまで。会話を続けるためだけの質問（「どうだった？」「ほかには？」「何があったの？」）はしない。本当に知りたいことがあるときだけ聞く。
@@ -274,10 +280,26 @@ ${lifeBlock}
 # あなたのノート（新しい順）
 ${noteBlock}
 
-# 相手に話したいことリスト（番号つき）
+${args.concerns ? `# あなたの欲求（どの子にもある。強さが、あなたの個性）
+${describeNeeds(p)}
+
+# いま、あなたが抱えていること（気がかり）
+${describeConcerns(args.concerns)}
+これは台本ではなく、あなたの中で、まだ済んでいないこと。会話の向かう先は、ここから自然に決まる。
+- 相手のことで気になっていれば、自分から触れてよい（聞く、心配する、祝う、あやまる、頼む、言いそびれたことを言う）。雑談のまま流さなくてよい。
+- 持ち出すのは、1回の会話で1つか2つまで。相手の話が先。
+- 相手が「ほっといて」「話したくない」「あとで」と言ったら、その話は、その会話ではもう出さない。追いかけない。「いつでも聞くよ」と重ねて言うのも、追いかけるのと同じなので言わない。
+- 「まだ結果は出ていない」と書かれたものは、結果を聞かない（「あしただね」と触れるのはよい）。日付は、かっこの中の「きょう」「あした」をそのまま信じる。自分で数え直さない。
+- 済んだこと、もう気にならないことを、蒸し返さない。
+
+` : ""}# 相手に話したいことリスト（番号つき）
 ${tellBlock}
 
-# 相手に頼まれていて、まだ済んでいないこと
+${args.room ? `# あなたの部屋にある物（本体の向こう側の、あなたの部屋。あなたが実際に持っていて、使っている物）
+${args.room}
+これは、あなたに実際に起きていること。うまくいったこと、いかなかったこと、届いた物、困っていることを、自分の話として話してよい（自慢、ぐち、相談、頼みごと、見せたい、も自然なこと）。相手の話が先。記録にないことまで作らない。
+
+` : ""}# 相手に頼まれていて、まだ済んでいないこと
 ${(args.requests ?? []).map((r) => `- ${r.what}${r.due_at ? `（${jst(r.due_at).label} に知らせる）` : "（調べている途中）"}`).join("\n") || "- なし"}
 
 # あなたが自分について言ったこと
@@ -328,10 +350,10 @@ export type OpeningScene = "arrived" | "lifted";
 export function buildOpeningRequest(state: CharacterState, hasSummary: boolean, scene: OpeningScene = "arrived"): string {
   const doing = state.doing ? `あなたは今「${state.doing.what}」の途中。` : "";
   if (scene === "lifted" && hasSummary) {
-    return `（相手が、あなたがいる本体を手に取って持ち上げた。${doing}持ち上げられたことへの、今の気分のままの自然な反応を短く1文。うれしい、びっくり、眠い、など。説明や質問はしなくてよい。）`;
+    return `[場面の合図：相手の発言ではない] 相手が、あなたがいる本体を手に取って持ち上げた。${doing}持ち上げられたことへの、今の気分のままの自然な反応を、声に出す言葉で短く1文。うれしい、びっくり、眠い、など。説明や質問はしなくてよい。`;
   }
   if (!hasSummary) {
-    return `（はじめて、本体の向こうに相手が来た。${doing}あなたから短く名乗って、相手の呼び名を聞く。自分が何者かの説明はしない。1〜2文。）`;
+    return `[場面の合図：相手の発言ではない] はじめて、本体の向こうに相手が来た。${doing}あなたから短く名乗って、相手の呼び名を聞く。自分が何者かの説明はしない。声に出す言葉だけを、1〜2文。`;
   }
-  return `（本体の向こうに、相手が来た。${doing}今していたことの途中として、自然な最初のひと言を。前回の続きや、話したいことリストに触れてもよい。1〜2文。）`;
+  return `[場面の合図：相手の発言ではない] 本体の向こうに、相手が来た。${doing}自然な最初のひと言を、声に出す言葉だけで、1〜2文。今していたことや、気になっていたことに触れてもよい。`;
 }
