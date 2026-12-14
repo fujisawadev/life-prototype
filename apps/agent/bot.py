@@ -143,17 +143,29 @@ class EchoSafeStartStrategy(BaseUserTurnStartStrategy):
 class BackchannelingStopStrategy(TurnAnalyzerUserTurnStopStrategy):
     """話し終わりの判定に、相づちのきっかけを足したもの。
 
-    相手が息をついたとき、Smart Turn が「まだ続きそう」と判断したら on_incomplete を呼ぶ。
-    「話し終わった」と判断したときは呼ばない（そのときは返事が始まる）。
+    相手が息をついたとき、Smart Turn が「まだ続く」とはっきり判断したら on_incomplete を呼ぶ。
+    「話し終わった」と判断したとき、どちらとも言えないときは呼ばない（話し終わりのあとに相づちが出るのを防ぐ）。
     """
 
-    def __init__(self, *, on_incomplete, **kwargs):
+    def __init__(self, *, on_incomplete, max_probability: float, **kwargs):
         super().__init__(**kwargs)
         self._on_incomplete = on_incomplete
+        self._max_probability = max_probability
+        self._last_probability = 1.0
+        analyze = self._turn_analyzer.analyze_end_of_turn
+
+        async def remember():
+            state, prediction = await analyze()
+            # prediction.probability：話し終わっている確からしさ（0〜1）
+            self._last_probability = getattr(prediction, "probability", 1.0) if prediction is not None else 1.0
+            return state, prediction
+
+        self._turn_analyzer.analyze_end_of_turn = remember
 
     async def _handle_vad_user_stopped_speaking(self, frame):
         await super()._handle_vad_user_stopped_speaking(frame)
-        if not self._turn_complete:
+        logger.info(f"話し終わりの確からしさ {self._last_probability:.2f}（{'終わり' if self._turn_complete else '続く'}）")
+        if not self._turn_complete and self._last_probability <= self._max_probability:
             await self._on_incomplete()
 
 
@@ -203,15 +215,26 @@ def make_tts(voice: str, gender: str, http: aiohttp.ClientSession):
     elif voice.startswith("fish:"):
         kind = "fish"
     if kind == "elevenlabs":
-        from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+        from pipecat.services.elevenlabs.tts import ElevenLabsHttpTTSService, ElevenLabsTTSService
 
         voice_id = voice[3:] if voice.startswith("el:") else ("j210dv0vWm7fCknyQpbA" if gender == "m" else "G3EZ8O36A0x9lmeOtr0f")
+        model = os.environ.get("ELEVENLABS_MODEL", "eleven_v4_turbo")
+        # 言語を指定しないと、漢字を日本語として読まず、カタコトになる
+        if model.startswith("eleven_v3") or model.startswith("eleven_v4"):
+            # v3・v4 系は、つなぎっぱなしの方式（WebSocket）が使えないので、文ごとに HTTP で頼む
+            return ElevenLabsHttpTTSService(
+                api_key=os.environ["ELEVENLABS_API_KEY"],
+                voice_id=voice_id,
+                aiohttp_session=http,
+                model=model,
+                sample_rate=OUT_RATE,
+                settings=ElevenLabsHttpTTSService.Settings(language=Language.JA),
+            )
         return ElevenLabsTTSService(
             api_key=os.environ["ELEVENLABS_API_KEY"],
             voice_id=voice_id,
-            model=os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5"),
+            model=model,
             sample_rate=OUT_RATE,
-            # 言語を指定しないと、漢字を日本語として読まず、カタコトになる
             settings=ElevenLabsTTSService.Settings(language=Language.JA),
         )
     from pipecat.services.fish.tts import FishAudioTTSService
@@ -309,6 +332,7 @@ async def run_bot(ws: WebSocket, device_id: str):
                     stop=[
                         BackchannelingStopStrategy(
                             on_incomplete=backchannel,
+                            max_probability=float(os.environ.get("AIZUCHI_MAX_PROB", "0.2")),
                             turn_analyzer=LocalSmartTurnAnalyzerV3(
                                 params=SmartTurnParams(stop_secs=float(os.environ.get("SMART_TURN_STOP_SECS", "2.0")))
                             )
@@ -356,6 +380,22 @@ async def run_bot(ws: WebSocket, device_id: str):
             params=PipelineParams(audio_in_sample_rate=IN_RATE, audio_out_sample_rate=OUT_RATE, enable_metrics=True),
             observers=[latency],
         )
+
+        # 声の送り方：本体は届いた音をそのまま鳴らすので、ぴったり実時間で送ると、通信のゆらぎで音が途切れる。
+        # 話し始めに LEAD_SECS 分だけ先に送って、本体に余裕を持たせる
+        out = transport.output()
+        lead = float(os.environ.get("LEAD_SECS", "0.3"))
+
+        async def paced_sleep():
+            now = time.monotonic()
+            if out._next_send_time < now - 0.5:  # 新しい発話の始まり
+                out._next_send_time = now - lead
+            out._next_send_time += out._send_interval
+            wait = out._next_send_time - now
+            if wait > 0:
+                await asyncio.sleep(wait)
+
+        out._write_audio_sleep = paced_sleep
 
         @transport.event_handler("on_client_disconnected")
         async def _bye(_t, _ws):
