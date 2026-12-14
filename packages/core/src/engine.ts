@@ -108,7 +108,7 @@ function liveSession(sessionId: number, characterId: string): Live {
  * 聞きながら話す音声モデル（GPT-Live）に渡す、その子の指示文。
  * 人格・記憶・暮らし・いまの状態・直近の会話を、1つの文章にまとめる。
  */
-export async function liveVoiceContext(sessionId: number, characterId: string): Promise<{ instructions: string; gender: "f" | "m"; name: string }> {
+export async function liveVoiceContext(sessionId: number, characterId: string): Promise<{ instructions: string; gender: "f" | "m"; name: string; voice: string }> {
   const l = liveSession(sessionId, characterId);
   const ctx = await l.ctx;
   await l.hist;
@@ -144,6 +144,7 @@ export async function liveVoiceContext(sessionId: number, characterId: string): 
     instructions: `${system}\n\n# いま\n${note}${recent ? `\n\n# 直近の会話（12時間以内）\n${recent}` : ""}`,
     gender,
     name,
+    voice: ctx.character.profile.voice.name,
   };
 }
 

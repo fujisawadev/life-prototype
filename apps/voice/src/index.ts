@@ -4,6 +4,7 @@ import { deliverDueReminders, ensureSchema, heartbeatAllWorlds, setSetting } fro
 import { handleBrowser } from "./browser";
 import { connectedDevices, deliverToDevices, handleDevice } from "./device";
 import { handleDeviceLive, liveEngine } from "./live";
+import { handleAgentApi } from "./agentApi";
 import { allFirmware, firmwareFile } from "./firmware";
 import { handleActivate, handleOta } from "./ota";
 import { sttAvailable } from "./stt";
@@ -42,6 +43,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.replace(/\/$/, "") === "/xiaozhi/ota" && (req.method === "POST" || req.method === "GET")) {
       const body = req.method === "POST" ? await readBody(req) : "";
       return await handleOta(req, res, body);
+    }
+    if (url.pathname.startsWith("/internal/")) {
+      return await handleAgentApi(req, res, url, req.method === "POST" ? await readBody(req) : "");
     }
     res.writeHead(404);
     res.end("not found");

@@ -6,3 +6,4 @@
 .git
 dist
 firmware
+**/.venv

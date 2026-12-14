@@ -1,0 +1,327 @@
+"""Sotto の会話の器：音声エージェントの基盤（Pipecat）で、本体（xiaozhi の WebSocket＋Opus）と話す。
+
+受け持つこと：話し終わりの判定（Smart Turn）、先回りして返事を作る、割り込みで止める、声を途切れずに流す、計測。
+その子の中身（人格・記憶・暮らし）と会話の記録は、voice サーバー（CORE_URL）が持つ。ここは指示文をもらい、記録を返すだけ。
+
+環境変数：ANTHROPIC_API_KEY、SONIOX_API_KEY、FISH_API_KEY か ELEVENLABS_API_KEY、CORE_URL、AGENT_TOKEN。
+  TTS=fish|elevenlabs（既定 fish）、LLM_MODEL（既定 claude-haiku-5-5）、LISTEN_IDLE_SECS（既定 20）
+"""
+
+import asyncio
+import json
+import os
+import time
+
+import aiohttp
+import opuslib
+import uvicorn
+from fastapi import FastAPI, WebSocket
+from loguru import logger
+
+from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.frames.frames import (
+    BotStoppedSpeakingFrame,
+    Frame,
+    InputAudioRawFrame,
+    InterruptionFrame,
+    OutputAudioRawFrame,
+    OutputTransportMessageFrame,
+    OutputTransportMessageUrgentFrame,
+    TTSStartedFrame,
+)
+from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.runner import PipelineRunner
+from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.serializers.base_serializer import FrameSerializer
+from pipecat.services.anthropic.llm import AnthropicLLMService, AnthropicThinkingConfig
+from pipecat.services.soniox.stt import SonioxSTTService
+from pipecat.transcriptions.language import Language
+from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import UserTurnStrategies
+from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPIWebsocketTransport
+
+IN_RATE = 16000
+OUT_RATE = 24000
+FRAME_MS = 60
+OUT_FRAME_SAMPLES = OUT_RATE * FRAME_MS // 1000  # 1440
+CORE_URL = os.environ.get("CORE_URL", "").rstrip("/")
+AGENT_TOKEN = os.environ.get("AGENT_TOKEN", "")
+LISTEN_IDLE_SECS = float(os.environ.get("LISTEN_IDLE_SECS", "20"))
+
+
+class XiaozhiSerializer(FrameSerializer):
+    """xiaozhi の本体とのやりとり：音声は Opus（上り 16kHz、下り 24kHz・60ms）、制御は JSON。"""
+
+    def __init__(self, on_control):
+        super().__init__()
+        self._decoder = opuslib.Decoder(IN_RATE, 1)
+        self._encoder = opuslib.Encoder(OUT_RATE, 1, opuslib.APPLICATION_VOIP)
+        self._pending = b""
+        self._on_control = on_control
+
+    async def serialize(self, frame: Frame) -> str | bytes | None:
+        if self.should_ignore_frame(frame):
+            return None  # Pipecat のクライアント向けの通知（RTVI）は、本体には送らない
+        if isinstance(frame, InterruptionFrame):
+            # 相手に遮られた：たまっている音を捨てて、本体の再生を止める
+            self._pending = b""
+            return json.dumps({"type": "tts", "state": "stop"})
+        if isinstance(frame, OutputAudioRawFrame):
+            self._pending += frame.audio
+            size = OUT_FRAME_SAMPLES * 2
+            if len(self._pending) < size:
+                return None
+            chunk, self._pending = self._pending[:size], self._pending[size:]
+            return self._encoder.encode(chunk, OUT_FRAME_SAMPLES)
+        if isinstance(frame, (OutputTransportMessageFrame, OutputTransportMessageUrgentFrame)):
+            return json.dumps(frame.message, ensure_ascii=False)
+        return None
+
+    async def deserialize(self, data: str | bytes) -> Frame | None:
+        if isinstance(data, bytes):
+            try:
+                pcm = self._decoder.decode(data, IN_RATE * FRAME_MS // 1000)
+            except opuslib.OpusError as e:
+                logger.warning(f"opus decode: {e}")
+                return None
+            return InputAudioRawFrame(audio=pcm, sample_rate=IN_RATE, num_channels=1)
+        try:
+            self._on_control(json.loads(data))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"control message: {e}")
+        return None
+
+
+class XiaozhiSpeechState(FrameProcessor):
+    """本体に「話し始めた／話し終えた」を知らせる（本体はこれで、話す・聞くを切り替える）。"""
+
+    def __init__(self):
+        super().__init__()
+        self.speaking = False
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, TTSStartedFrame) and not self.speaking:
+            self.speaking = True
+            await self.push_frame(OutputTransportMessageUrgentFrame(message={"type": "tts", "state": "start"}))
+        elif isinstance(frame, BotStoppedSpeakingFrame) and direction == FrameDirection.UPSTREAM and self.speaking:
+            self.speaking = False
+            await self.push_frame(
+                OutputTransportMessageUrgentFrame(message={"type": "tts", "state": "stop"}), FrameDirection.DOWNSTREAM
+            )
+        elif isinstance(frame, InterruptionFrame):
+            self.speaking = False  # 止める合図は serializer が送る
+        await self.push_frame(frame, direction)
+
+
+async def core(session: aiohttp.ClientSession, method: str, path: str, **kw):
+    """voice サーバーの窓口を呼ぶ。失敗しても会話は止めない。"""
+    if not CORE_URL:
+        return None
+    try:
+        async with session.request(method, f"{CORE_URL}{path}", headers={"x-agent-token": AGENT_TOKEN}, timeout=aiohttp.ClientTimeout(total=15), **kw) as r:
+            if r.status != 200:
+                logger.warning(f"core {path}: {r.status} {await r.text()}")
+                return None
+            return await r.json()
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"core {path}: {e}")
+        return None
+
+
+def make_tts(voice: str, gender: str, http: aiohttp.ClientSession):
+    """声。キャラの声が Fish（fish:<id>）か ElevenLabs（el:<id>）なら、それを使う。"""
+    kind = os.environ.get("TTS", "fish")
+    if voice.startswith("el:"):
+        kind = "elevenlabs"
+    elif voice.startswith("fish:"):
+        kind = "fish"
+    if kind == "elevenlabs":
+        from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+
+        voice_id = voice[3:] if voice.startswith("el:") else ("j210dv0vWm7fCknyQpbA" if gender == "m" else "G3EZ8O36A0x9lmeOtr0f")
+        return ElevenLabsTTSService(
+            api_key=os.environ["ELEVENLABS_API_KEY"],
+            voice_id=voice_id,
+            model=os.environ.get("ELEVENLABS_MODEL", "eleven_flash_v2_5"),
+            sample_rate=OUT_RATE,
+        )
+    from pipecat.services.fish.tts import FishAudioTTSService
+
+    ref = voice[5:] if voice.startswith("fish:") else ("46745543e52548238593a3962be77e3a" if gender == "m" else "5161d41404314212af1254556477c17d")
+    return FishAudioTTSService(
+        api_key=os.environ["FISH_API_KEY"],
+        reference_id=ref,
+        model_id=os.environ.get("FISH_MODEL", "s3-pro"),
+        sample_rate=OUT_RATE,
+        settings=FishAudioTTSService.Settings(language="ja", latency="balanced"),
+    )
+
+
+async def run_bot(ws: WebSocket, device_id: str):
+    async with aiohttp.ClientSession() as http:
+        ctx = await core(http, "GET", f"/internal/context?device={device_id}") or {
+            "instructions": os.environ.get("TEST_INSTRUCTIONS", "あなたは「ハル」。相手の部屋にいる、明るい友だち。日本語で、くだけた話し言葉で話す。"),
+            "gender": "f",
+            "voice": "",
+            "name": "ハル",
+        }
+        logger.info(f"{device_id}: context {len(ctx['instructions'])} chars, voice {ctx.get('voice')!r}")
+
+        task: PipelineTask | None = None
+        state = {"last_active": time.time(), "listening": False}
+
+        def on_control(msg: dict):
+            # 本体からの制御：聞き始めた／聞くのをやめた、など
+            if msg.get("type") == "listen":
+                state["listening"] = msg.get("state") == "start"
+                state["last_active"] = time.time()
+                logger.info(f"{device_id}: listen {msg.get('state')} {msg.get('mode', '')}")
+
+        transport = FastAPIWebsocketTransport(
+            websocket=ws,
+            params=FastAPIWebsocketParams(
+                serializer=XiaozhiSerializer(on_control),
+                audio_in_enabled=True,
+                audio_out_enabled=True,
+                audio_out_10ms_chunks=FRAME_MS // 10,
+            ),
+        )
+        stt = SonioxSTTService(
+            api_key=os.environ["SONIOX_API_KEY"],
+            settings=SonioxSTTService.Settings(
+                model=os.environ.get("SONIOX_MODEL", "stt-rt-v6"),
+                language_hints=[Language.JA],
+                language_hints_strict=True,
+            ),
+        )
+        llm = AnthropicLLMService(
+            api_key=os.environ["ANTHROPIC_API_KEY"],
+            settings=AnthropicLLMService.Settings(
+                model=os.environ.get("LLM_MODEL", "claude-haiku-5-5"),
+                system_instruction=ctx["instructions"],
+                enable_prompt_caching=True,
+                max_tokens=400,
+                thinking=AnthropicThinkingConfig(type="disabled"),  # 会話は速さ優先
+            ),
+        )
+        tts = make_tts(ctx.get("voice") or "", ctx.get("gender", "f"), http)
+
+        context = LLMContext()
+        pair = LLMContextAggregatorPair(
+            context,
+            user_params=LLMUserAggregatorParams(
+                vad_analyzer=SileroVADAnalyzer(),
+                user_idle_timeout=LISTEN_IDLE_SECS,
+                # 話し終わりの判定：声の調子から「まだ続きそうか」を学習済みのモデル（Smart Turn v3）が判断する。
+                # 続きそうと判断しても、黙ったまま SMART_TURN_STOP_SECS たったら話し終わりとみなす
+                user_turn_strategies=UserTurnStrategies(
+                    stop=[
+                        TurnAnalyzerUserTurnStopStrategy(
+                            turn_analyzer=LocalSmartTurnAnalyzerV3(
+                                params=SmartTurnParams(stop_secs=float(os.environ.get("SMART_TURN_STOP_SECS", "2.0")))
+                            )
+                        )
+                    ]
+                ),
+            ),
+        )
+        user_agg, assistant_agg = pair.user(), pair.assistant()
+        speech = XiaozhiSpeechState()
+
+        @user_agg.event_handler("on_user_turn_stopped")
+        async def _user_turn(_agg, _strategy, message):
+            state["last_active"] = time.time()
+            if message.content:
+                logger.info(f"{device_id} 相手：{message.content}")
+                await core(http, "POST", "/internal/turn", json={"device": device_id, "role": "user", "text": message.content})
+
+        @assistant_agg.event_handler("on_assistant_turn_stopped")
+        async def _assistant_turn(_agg, message):
+            state["last_active"] = time.time()
+            if message.content:
+                text = message.content + ("…" if message.interrupted else "")
+                logger.info(f"{device_id} {ctx.get('name', 'キャラ')}{'（遮られた）' if message.interrupted else ''}：{text}")
+                await core(http, "POST", "/internal/turn", json={"device": device_id, "role": "assistant", "text": text})
+
+        @user_agg.event_handler("on_user_turn_idle")
+        async def _idle(_agg):
+            # だれも話さないまま時間がたった：本体を待機に戻す（次に声がしたら、本体がまた聞き始める）
+            if state["listening"] and not speech.speaking and task:
+                state["listening"] = False
+                logger.info(f"{device_id}: idle, back to standby")
+                await task.queue_frame(OutputTransportMessageUrgentFrame(message={"type": "listen_end"}))
+
+        latency = UserBotLatencyObserver()
+
+        @latency.event_handler("on_latency_measured")
+        async def _latency(_obs, secs: float):
+            logger.info(f"{device_id}: 話し終わり→話し始め {secs * 1000:.0f}ms")
+
+        pipeline = Pipeline([transport.input(), stt, user_agg, llm, tts, speech, transport.output(), assistant_agg])
+        task = PipelineTask(
+            pipeline,
+            params=PipelineParams(audio_in_sample_rate=IN_RATE, audio_out_sample_rate=OUT_RATE, enable_metrics=True),
+            observers=[latency],
+        )
+
+        @transport.event_handler("on_client_disconnected")
+        async def _bye(_t, _ws):
+            await task.cancel()
+
+        try:
+            await PipelineRunner(handle_sigint=False).run(task)
+        finally:
+            await core(http, "POST", "/internal/end", json={"device": device_id})
+            logger.info(f"{device_id}: disconnected")
+
+
+app = FastAPI()
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True}
+
+
+@app.websocket("/xiaozhi/v1/")
+@app.websocket("/xiaozhi/v1")
+async def device(ws: WebSocket):
+    await ws.accept()
+    device_id = (ws.headers.get("device-id") or "unknown").lower()
+    # 最初に本体が hello を送ってくる。音声の形式を答えてから、会話を始める
+    try:
+        while True:
+            m = await asyncio.wait_for(ws.receive(), timeout=15)
+            if m.get("text") and json.loads(m["text"]).get("type") == "hello":
+                break
+            if m.get("type") == "websocket.disconnect":
+                return
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"{device_id}: no hello ({e})")
+        return
+    await ws.send_text(
+        json.dumps(
+            {
+                "type": "hello",
+                "transport": "websocket",
+                "session_id": device_id,
+                "audio_params": {"format": "opus", "sample_rate": OUT_RATE, "channels": 1, "frame_duration": FRAME_MS},
+            }
+        )
+    )
+    logger.info(f"{device_id}: connected")
+    await run_bot(ws, device_id)
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8790")))

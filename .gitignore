@@ -12,3 +12,5 @@ firmware/*.bin
 firmware/*.zip
 firmware/.venv
 firmware/extracted
+apps/agent/.venv
+__pycache__
