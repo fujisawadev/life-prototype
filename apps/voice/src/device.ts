@@ -5,6 +5,7 @@ import { appendLiveHistory, endSession, getCharacter, getSettings, isAddressedTo
 import { SonioxStt, sttAvailable } from "./stt";
 import { synth, ttsAvailable } from "./tts";
 import { runTurn, withTtsSlot } from "./turn";
+import { isCalling, nameTerms } from "./wake";
 
 const OUT_RATE = 24000;
 const FRAME_MS = 60;
@@ -17,6 +18,16 @@ const SESSION_IDLE_MS = 5 * 60 * 1000;
 const LISTEN_WINDOW_MS = 15 * 1000;
 /** 本体の「120秒なにも届かないと切れた扱い」より短い間隔で送る生存確認 */
 const PING_MS = 30 * 1000;
+/**
+ * 待機中の聞き方。
+ * name（既定）＝名前で呼ばれた発話にだけ反応する。話したあと ENGAGED_MS の間は名前なしで続けられる
+ * open＝声がしたら何でも聞き、話しかけかどうかは判定（Haiku）だけで決める（12/15 までの動き）
+ */
+const LISTEN_GATE = process.env.LISTEN_GATE === "open" ? "open" : "name";
+/** 話し終えてから、名前なしで続けられる長さ */
+const ENGAGED_MS = Number(process.env.WAKE_ENGAGED_MS) || 30 * 1000;
+/** 会話中に、自分宛てでない発話がこれだけ続いたら、会話は終わったとみなして名前待ちに戻る */
+const MAX_NOT_ADDRESSED = 2;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -57,6 +68,17 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
   let queued = 0;
   let sessionTimer: NodeJS.Timeout | undefined;
   let listenTimer: NodeJS.Timeout | undefined;
+  /** キャラの名前（名前で起こす判定と、聞き取りで名前を出やすくするのに使う） */
+  let characterName = "";
+  /** この時刻までは、名前なしで話しかけられる（会話の続き） */
+  let engagedUntil = 0;
+  /** 会話中に、自分宛てでないと判定された発話が続いた数 */
+  let notAddressed = 0;
+  const engaged = () => LISTEN_GATE === "open" || Date.now() < engagedUntil;
+  const engage = () => {
+    engagedUntil = Date.now() + ENGAGED_MS;
+    notAddressed = 0;
+  };
 
   const sendJson = (obj: Record<string, unknown>) =>
     ws.readyState === ws.OPEN && ws.send(JSON.stringify({ session_id: String(sessionId ?? ""), ...obj }));
@@ -137,6 +159,8 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     sendJson({ type: "tts", state: "stop" });
     speaking = false;
     touchSession();
+    // 話したあと（返事・持ち上げの最初のひと言・向こうからの話しかけ）は、名前なしで返事できる
+    engage();
   };
 
   /** 返事、または相手が来た／持ち上げたときの最初のひと言 */
@@ -208,6 +232,7 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     stt?.close();
     stt = new SonioxStt({
       endpointDetection: true,
+      terms: characterName ? nameTerms(characterName) : undefined,
       onEndpoint: (text) => void onHeard(text),
       onError: (m) => console.error("stt", m),
     });
@@ -232,13 +257,39 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
 
   const onHeard = async (text: string) => {
     if (!listening || speaking) return;
+    // 名前待ち：会話の続きでなければ、名前で呼ばれた発話だけを通す
+    if (!engaged()) {
+      const m = isCalling(text, characterName);
+      if (!m.called) {
+        console.log("device ignored (not called by name):", text);
+        if (listening) openStt();
+        return;
+      }
+      console.log(`device called by ${m.how}:`, text);
+      engage();
+      // カナで名前を呼ばれたのは、自分への話しかけなのが明らか。判定を飛ばして早く返す
+      if (m.how === "name") {
+        stopListening(false);
+        void speak(text);
+        return;
+      }
+    }
     const settings = await getSettings();
     if (settings.addresseeCheck && !(await isAddressedToMe(characterId, text))) {
       console.log("device ignored (not addressed):", text);
+      // 会話中に関係ない声が続いた：会話は終わったとみなし、名前待ちに戻る
+      if (LISTEN_GATE === "name" && ++notAddressed >= MAX_NOT_ADDRESSED) {
+        console.log("device conversation over, waiting for name");
+        engagedUntil = 0;
+        notAddressed = 0;
+        stopListening(true);
+        return;
+      }
       // 聞き続ける。ただし待つ時間は延ばさない
       if (listening) openStt();
       return;
     }
+    notAddressed = 0;
     stopListening(false);
     void speak(text);
   };
@@ -277,6 +328,7 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
       const devices = await q<{ character_id: string | null }>(`select character_id from devices where id = $1`, [deviceId]);
       const settings = await getSettings();
       characterId = devices[0]?.character_id || settings.activeCharacterId;
+      characterName = (await getCharacter(characterId).catch(() => undefined))?.profile.identity.name ?? "";
       await q(`update devices set last_seen_at = now(), online = true where id = $1`, [deviceId]);
       connectedDevices.set(deviceId, handle);
       ws.send(
@@ -290,6 +342,8 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     } else if (msg.type === "listen") {
       if (msg.state === "start") {
         if (msg.mode === "auto" || msg.mode === "manual" || msg.mode === "realtime") listenMode = msg.mode;
+        // 押して話す：ボタンを押したこと自体が呼びかけ
+        if (listenMode === "manual") engage();
         if (!speaking) startListening();
       } else if (msg.state === "detect") {
         // 持ち上げられた（Sotto 版ファーム）。最初のひと言を話し、そのあと本体が聞き始める

@@ -19,6 +19,8 @@ export class SonioxStt {
     onPartial?: (text: string) => void;
     onEndpoint?: (text: string) => void;
     onError?: (msg: string) => void;
+    /** 聞き取りで出やすくしたい言葉（キャラの名前など）。Soniox の context.terms */
+    terms?: string[];
   }) {
     const key = process.env.SONIOX_API_KEY;
     if (!key) throw new Error("SONIOX_API_KEY がありません");
@@ -35,6 +37,7 @@ export class SonioxStt {
             num_channels: 1,
             language_hints: ["ja"],
             enable_endpoint_detection: !!opts.endpointDetection,
+            ...(opts.terms?.length ? { context: { terms: opts.terms } } : {}),
           }),
         );
         resolve();
