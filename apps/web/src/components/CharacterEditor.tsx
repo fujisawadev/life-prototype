@@ -2,7 +2,9 @@
 
 import { previewVoice, type Profile } from "@/lib/client";
 
-type Voice = { name: string; label: string; styles: string[]; provider: "soniox" | "azure"; available: boolean };
+type Voice = { name: string; label: string; styles: string[]; provider: "soniox" | "azure" | "elevenlabs" | "fish"; available: boolean };
+
+const ENGINE: Record<Voice["provider"], string> = { soniox: "Soniox", azure: "Azure", elevenlabs: "ElevenLabs", fish: "Fish Audio" };
 
 const ROLES: Array<[Profile["relationship"]["role"], string]> = [
   ["friend", "友だち"],
@@ -127,12 +129,13 @@ export function CharacterStep(props: {
   return (
     <div className="space-y-6">
       <div className="grid gap-2">
-        {props.voices.map((v) => (
+        {/* キーのあるエンジンの声だけ出す（いま選んでいる声は、キーがなくても残す） */}
+        {props.voices.filter((v) => v.available || v.name === p.voice.name).map((v) => (
           <button key={v.name} type="button" className="chip flex items-center justify-between !rounded-xl !py-3 text-left" data-on={p.voice.name === v.name}
             onClick={() => set("voice", { name: v.name, style: v.styles[0] })}>
             <span>
               {v.label}
-              <span className="ml-2 text-[10px] opacity-60">{v.provider === "azure" ? "Azure" : "Soniox"}{v.available ? "" : "・キー未設定"}</span>
+              <span className="ml-2 text-[10px] opacity-60">{ENGINE[v.provider]}{v.available ? "" : "・キー未設定"}</span>
             </span>
             <span className="text-xs opacity-60" onClick={(e) => { e.stopPropagation(); void previewVoice({ ...p.voice, name: v.name, style: v.styles[0] }, `こんにちは、${p.identity.name || "わたし"}だよ。よろしくね。`); }}>▶ 試聴</span>
           </button>

@@ -130,6 +130,74 @@ create table if not exists requests (
   created_at timestamptz default now(),
   done_at timestamptz
 );
+-- 気がかり（2026-12-14）。出来事から生まれ、済んだら消える。source は出どころ（誰から聞いたか）
+create table if not exists concerns (
+  id serial primary key,
+  character_id text references characters(id),
+  about text not null,
+  text text not null,
+  origin text not null default '',
+  source text not null default 'self',
+  need text not null default 'connect',
+  weight int not null default 2,
+  ripe_at timestamptz,
+  status text not null default 'open',
+  outcome text,
+  session_id int,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  settled_at timestamptz
+);
+create index if not exists concerns_char_open on concerns (character_id, status);
+-- 相手（2026-12-15）。その子から見た「ほかの誰か」。持ち主（user）も、町の住人（character）も同じ形。関係の数字と、見立てを、相手ごとに持つ
+create table if not exists others (
+  id serial primary key,
+  character_id text references characters(id),
+  other_kind text not null,
+  other_id text not null,
+  relation jsonb not null,
+  views jsonb not null default '[]',
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  unique (character_id, other_kind, other_id)
+);
+-- その子の部屋にある物（2026-12-14）。物が「できること」を出し、やりかけは state と progress に残る
+create table if not exists things (
+  id serial primary key,
+  character_id text references characters(id),
+  name text not null,
+  about text not null default '',
+  affords jsonb not null default '[]',
+  hard real not null default 0.4,
+  state text not null default '',
+  progress int not null default 0,
+  status text not null default 'here',
+  used_at timestamptz,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+-- 町（2026-12-15。試験中。SOTTO_TOWN=on のときだけ使う）。場所と、住人どうしの会話の記録
+create table if not exists places (
+  id text primary key,
+  world_id text,
+  name text not null,
+  about text not null default '',
+  home_of text references characters(id)
+);
+create table if not exists encounters (
+  id serial primary key,
+  place_id text,
+  a text references characters(id),
+  b text references characters(id),
+  turns jsonb not null default '[]',
+  created_at timestamptz default now()
+);
+-- 場所に置かれた物（誰の物でもない。character_id は null）
+alter table things add column if not exists place_id text;
+alter table things add column if not exists done_at timestamptz;
+alter table things add column if not exists measures jsonb;
+alter table others add column if not exists facts jsonb not null default '[]';
+alter table others add column if not exists talks jsonb not null default '[]';
 `;
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -201,8 +269,18 @@ export function ensureSchema(): Promise<void> {
   return ready;
 }
 
+/**
+ * 時計のずれ（ミリ秒）。暮らしの試験（scripts/life-sim.mts）で日を進めるためだけに使う。
+ * ふだんは 0 で、何も変わらない。
+ */
+let clockOffsetMs = 0;
+export function setClockOffset(ms: number): void {
+  clockOffsetMs = ms;
+}
+
 export async function q<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
   await ensureSchema();
+  if (clockOffsetMs) sql = sql.replace(/\bnow\(\)/g, `(now() + interval '${Math.round(clockOffsetMs)} milliseconds')`);
   const r = await pool_().query(sql, params);
   return r.rows as T[];
 }
@@ -211,6 +289,8 @@ export async function getSettings(): Promise<Settings> {
   const rows = await q<{ key: string; value: unknown }>(`select key, value from settings`);
   const s = { ...DEFAULT_SETTINGS } as Record<string, unknown>;
   for (const r of rows) s[r.key] = r.value;
+  // 返事のモデルは、環境変数で上書きできる（モデルの比較・切り替え用）
+  if (process.env.SOTTO_REPLY_MODEL) s.model = process.env.SOTTO_REPLY_MODEL;
   return s as Settings;
 }
 

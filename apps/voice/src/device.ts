@@ -1,7 +1,7 @@
 import type WebSocket from "ws";
 import type { IncomingMessage } from "node:http";
 import OpusScript from "opusscript";
-import { appendLiveHistory, endSession, getCharacter, getSettings, isAddressedToMe, q, startSession } from "@cp/core";
+import { addTurnMetrics, appendLiveHistory, endSession, getCharacter, getSettings, isAddressedToMe, q, startSession } from "@cp/core";
 import { SonioxStt, sttAvailable } from "./stt";
 import { synth, ttsAvailable } from "./tts";
 import { runTurn, withTtsSlot } from "./turn";
@@ -28,6 +28,18 @@ const LISTEN_GATE = process.env.LISTEN_GATE === "open" ? "open" : "name";
 const ENGAGED_MS = Number(process.env.WAKE_ENGAGED_MS) || 30 * 1000;
 /** 会話中に、自分宛てでない発話がこれだけ続いたら、会話は終わったとみなして名前待ちに戻る */
 const MAX_NOT_ADDRESSED = 2;
+
+/** 比べるために、空白と句読点を取る */
+const norm = (s: string) => s.replace(/[\s、。，．,.！？!?…・「」『』〜~ー-]/g, "");
+/** 相づち（これだけなら、話しているのを止めない） */
+const BACKCHANNEL = /^(うん|うーん|ううん|はい|へえ|へー|ほう|ほー|そう|そっか|そうか|そうなん|そうなんだ|なるほど|ふーん|ふうん|えー|えっ|まじ|まじか|ほんと|ほんとに|たしかに|あー|おー|ね|わかる)+$/;
+/** a の2文字のつながりが、b にどれくらい含まれるか（0〜1） */
+function overlap(a: string, b: string): number {
+  if (a.length < 2) return b.includes(a) ? 1 : 0;
+  let hit = 0;
+  for (let i = 0; i < a.length - 1; i++) if (b.includes(a.slice(i, i + 2))) hit++;
+  return hit / (a.length - 1);
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -63,6 +75,18 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
   let speaking = false;
   let aborted = false;
   let listening = false;
+  /** 聞き取った文が自分への話しかけかを確かめている最中（この間に次の文が来ても、二重に返事しない） */
+  let deciding = false;
+  /** 話しながら聞く（本体がエコー除去つきの realtime モード）。話している最中に遮れる */
+  let duplex = false;
+  /** 相手に遮られて、もう話すのを止めた */
+  let bargedIn = false;
+  /** 遮られたあとの発話（自分への話しかけなのは明らかなので、判定を飛ばす） */
+  let afterBarge = false;
+  let turnAbort: AbortController | undefined;
+  /** いま声にしている文と、話し終えた時刻（自分の声を聞き取ってしまったときに見分ける） */
+  let spoken = "";
+  let spokenAt = 0;
   let listenMode: "auto" | "manual" | "realtime" = "auto";
   let queue: Promise<unknown> = Promise.resolve();
   let queued = 0;
@@ -145,9 +169,16 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
   };
 
   const beginSpeech = async () => {
-    stopListening(false);
+    if (duplex && sttAvailable()) {
+      // 話している間も聞き続ける（遮られたら止めるため）
+      clearTimeout(listenTimer);
+      listening = false;
+      openStt();
+    } else stopListening(false);
     speaking = true;
     aborted = false;
+    bargedIn = false;
+    spoken = "";
     framesSent = 0;
     pending = Buffer.alloc(0);
     sendJson({ type: "tts", state: "start" });
@@ -155,41 +186,117 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     await sleep(150);
   };
   const endSpeech = async () => {
+    if (bargedIn) {
+      // 遮られたときに、もう止めてある
+      touchSession();
+      engage();
+      return;
+    }
     await waitPlaybackEnd();
     sendJson({ type: "tts", state: "stop" });
     speaking = false;
+    spokenAt = Date.now();
     touchSession();
     // 話したあと（返事・持ち上げの最初のひと言・向こうからの話しかけ）は、名前なしで返事できる
     engage();
+    // 話しながら聞くモードでは、本体は「聞き始めた」と知らせてこない。そのまま聞き続ける
+    if (duplex && stt) {
+      listening = true;
+      armListenTimer();
+    }
   };
 
-  /** 返事、または相手が来た／持ち上げたときの最初のひと言 */
-  const speak = (userText: string | null, opts: { sttMs?: number; scene?: "arrived" | "lifted" } = {}) =>
+  /** 自分の声を聞き取ったものか（エコーが消しきれなかったとき） */
+  const isEcho = (n: string) => {
+    const s = norm(spoken);
+    return !!s && !!n && (s.includes(n) || overlap(n, s) >= 0.6);
+  };
+
+  /** 話している最中に、相手が話し始めた：すぐ止めて、聞く側に回る */
+  const interrupt = (heard: string) => {
+    console.log("device barge-in:", heard);
+    bargedIn = true;
+    afterBarge = true;
+    aborted = true;
+    turnAbort?.abort();
+    pending = Buffer.alloc(0);
+    sendJson({ type: "tts", state: "stop" });
+    speaking = false;
+    spokenAt = Date.now();
+    listening = true;
+    armListenTimer();
+  };
+  const onPartial = (text: string) => {
+    if (!duplex || !speaking || bargedIn) return;
+    const n = norm(text);
+    // 短い相づちと、自分の声の聞き取りでは止めない
+    if (n.length < 4 || BACKCHANNEL.test(n) || isEcho(n)) return;
+    interrupt(text);
+  };
+
+  /**
+   * 返事、または相手が来た／持ち上げたときの最初のひと言。
+   * gate（自分への話しかけかの判定）があるときは、判定を待たずに返事を作り始める。判定が no なら何も話さない。
+   * 本体を「話している」に切り替えるのは、最初の文ができてから。
+   */
+  const speak = (
+    userText: string | null,
+    opts: { sttMs?: number; scene?: "arrived" | "lifted"; gate?: Promise<boolean>; heardAt?: number; addresseeMs?: () => number | undefined } = {},
+  ) =>
     enqueue(async () => {
       if (ws.readyState !== ws.OPEN) return;
       const sid = await ensureSession();
-      await beginSpeech();
+      const ac = new AbortController();
+      turnAbort = ac;
+      let started: Promise<void> | undefined;
+      const start = () =>
+        (started ??= (async () => {
+          await beginSpeech();
+          if (userText) sendJson({ type: "stt", text: userText });
+          sendJson({ type: "llm", emotion: "happy", text: "😊" });
+        })());
       try {
-        if (userText) sendJson({ type: "stt", text: userText });
-        sendJson({ type: "llm", emotion: "happy", text: "😊" });
         await runTurn({
           sessionId: sid,
           characterId,
           userText,
           sttMs: opts.sttMs,
           scene: opts.scene,
+          gate: opts.gate,
+          signal: ac.signal,
           sampleRate: OUT_RATE,
           sink: {
-            onSentence: (text) => sendJson({ type: "tts", state: "sentence_start", text }),
-            onAudio: (pcm) => pushPcm(pcm),
-            onSentenceAudioEnd: () => flushPcm(),
+            onSentence: (text) =>
+              void start().then(() => {
+                spoken += text;
+                if (!aborted) sendJson({ type: "tts", state: "sentence_start", text });
+              }),
+            onAudio: async (pcm) => {
+              await start();
+              await pushPcm(pcm);
+            },
+            onSentenceAudioEnd: async () => {
+              await start();
+              await flushPcm();
+            },
             onDone: () => {},
           },
         });
+        // 体感の待ち時間：話し終わりの合図から、最初の音を本体に送るまで
+        if (started && opts.heardAt && framesSent > 0) {
+          const m = { heardToAudioMs: clockStart - opts.heardAt, addresseeMs: opts.addresseeMs?.() };
+          console.log(`device turn: heard→audio ${m.heardToAudioMs}ms (addressee ${m.addresseeMs ?? "-"}ms)`);
+          await addTurnMetrics(sid, m).catch(() => {});
+        }
       } catch (e) {
         console.error("device turn", e);
       } finally {
-        await endSpeech();
+        // 話すと決まったのに文が1つも出なかったときも、本体を「話す→聞く」に進める
+        if (!started && (opts.gate ? await opts.gate.catch(() => true) : true)) void start();
+        if (started) {
+          await started;
+          await endSpeech();
+        }
       }
     });
 
@@ -202,9 +309,13 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
       await beginSpeech();
       try {
         sendJson({ type: "llm", emotion: "happy", text: "😊" });
+        spoken = text;
         sendJson({ type: "tts", state: "sentence_start", text });
         await withTtsSlot(async () => {
-          for await (const pcm of synth(text, character.profile.voice, OUT_RATE)) await pushPcm(pcm);
+          for await (const pcm of synth(text, character.profile.voice, OUT_RATE)) {
+            if (aborted) break;
+            await pushPcm(pcm);
+          }
         });
         await flushPcm();
         if (sessionId) appendLiveHistory(sessionId, "assistant", text);
@@ -233,6 +344,7 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     stt = new SonioxStt({
       endpointDetection: true,
       terms: characterName ? nameTerms(characterName) : undefined,
+      onPartial,
       onEndpoint: (text) => void onHeard(text),
       onError: (m) => console.error("stt", m),
     });
@@ -245,7 +357,11 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
     }
     listening = true;
     openStt();
-    // 話しかけが来ないまま時間が過ぎたら、待機に戻す（テレビなどで聞きっぱなしにならないように）
+    armListenTimer();
+  };
+
+  /** 話しかけが来ないまま時間が過ぎたら、待機に戻す（テレビなどで聞きっぱなしにならないように） */
+  const armListenTimer = () => {
     clearTimeout(listenTimer);
     listenTimer = setTimeout(() => {
       if (listening && !speaking) {
@@ -256,8 +372,21 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
   };
 
   const onHeard = async (text: string) => {
-    if (!listening || speaking) return;
+    if (!listening || speaking || deciding) return;
+    const heardAt = Date.now();
+    // 話し終えた直後に、自分の声の残りを聞き取ったものは無視する
+    if (duplex && heardAt - spokenAt < 4000 && isEcho(norm(text))) {
+      console.log("device ignored (own voice):", text);
+      return;
+    }
+    if (afterBarge) {
+      afterBarge = false;
+      stopListening(false);
+      void speak(text, { heardAt });
+      return;
+    }
     // 名前待ち：会話の続きでなければ、名前で呼ばれた発話だけを通す
+    let calledBy: "name" | "homophone" | undefined;
     if (!engaged()) {
       const m = isCalling(text, characterName);
       if (!m.called) {
@@ -265,33 +394,51 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
         if (listening) openStt();
         return;
       }
+      calledBy = m.how;
       console.log(`device called by ${m.how}:`, text);
       engage();
+    }
+    deciding = true;
+    try {
+      const settings = await getSettings();
       // カナで名前を呼ばれたのは、自分への話しかけなのが明らか。判定を飛ばして早く返す
-      if (m.how === "name") {
+      if (calledBy === "name") {
         stopListening(false);
-        void speak(text);
+        void speak(text, { heardAt });
         return;
       }
-    }
-    const settings = await getSettings();
-    if (settings.addresseeCheck && !(await isAddressedToMe(characterId, text))) {
-      console.log("device ignored (not addressed):", text);
-      // 会話中に関係ない声が続いた：会話は終わったとみなし、名前待ちに戻る
-      if (LISTEN_GATE === "name" && ++notAddressed >= MAX_NOT_ADDRESSED) {
-        console.log("device conversation over, waiting for name");
-        engagedUntil = 0;
-        notAddressed = 0;
-        stopListening(true);
+      if (!settings.addresseeCheck) {
+        stopListening(false);
+        void speak(text, { heardAt });
         return;
       }
-      // 聞き続ける。ただし待つ時間は延ばさない
-      if (listening) openStt();
-      return;
+      // 判定（Haiku）と返事づくりを同時に始める。判定が no なら、作りかけの返事は捨てる
+      let addresseeMs: number | undefined;
+      const gate = isAddressedToMe(characterId, text).then((ok) => {
+        addresseeMs = Date.now() - heardAt;
+        if (ok) {
+          notAddressed = 0;
+          stopListening(false);
+        } else {
+          console.log("device ignored (not addressed):", text);
+          // 会話中に関係ない声が続いた：会話は終わったとみなし、名前待ちに戻る
+          if (LISTEN_GATE === "name" && ++notAddressed >= MAX_NOT_ADDRESSED) {
+            console.log("device conversation over, waiting for name");
+            engagedUntil = 0;
+            notAddressed = 0;
+            stopListening(true);
+            return ok;
+          }
+          // 聞き続ける。ただし待つ時間は延ばさない
+          if (listening) openStt();
+        }
+        return ok;
+      });
+      void speak(text, { gate, heardAt, addresseeMs: () => addresseeMs });
+      await gate;
+    } finally {
+      deciding = false;
     }
-    notAddressed = 0;
-    stopListening(false);
-    void speak(text);
   };
 
   // ---- 生存確認 ----
@@ -309,7 +456,7 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
 
   ws.on("message", async (data, isBinary) => {
     if (isBinary) {
-      if (!listening || speaking || !stt) return;
+      if (!stt || (speaking ? !duplex : !listening)) return;
       try {
         const pcm = decoder.decode(data as Buffer);
         await stt.write(pcm);
@@ -344,6 +491,7 @@ export function handleDevice(ws: WebSocket, req: IncomingMessage) {
         if (msg.mode === "auto" || msg.mode === "manual" || msg.mode === "realtime") listenMode = msg.mode;
         // 押して話す：ボタンを押したこと自体が呼びかけ
         if (listenMode === "manual") engage();
+        duplex = listenMode === "realtime";
         if (!speaking) startListening();
       } else if (msg.state === "detect") {
         // 持ち上げられた（Sotto 版ファーム）。最初のひと言を話し、そのあと本体が聞き始める

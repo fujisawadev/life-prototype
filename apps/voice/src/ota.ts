@@ -9,6 +9,8 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
 };
 
 const publicWsUrl = (req: IncomingMessage) => {
+  // 音声エージェントの基盤（apps/agent）を試すときは、本体をそちらにつながせる
+  if (process.env.AGENT_WS_URL) return process.env.AGENT_WS_URL;
   const host = process.env.PUBLIC_HOST || req.headers["x-forwarded-host"] || req.headers.host;
   const proto = process.env.PUBLIC_HOST || req.headers["x-forwarded-proto"] === "https" ? "wss" : "ws"; // 公開先は常に wss
   return `${proto}://${host}/xiaozhi/v1/`;

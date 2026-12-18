@@ -8,7 +8,7 @@ export type AppState = {
   user: { login: string; name: string; call_name: string };
   devices: Array<{ id: string; character_id: string | null; activation_code: string | null; activated_at: string | null; last_seen_at: string | null; online: boolean; pending_command: string | null; fw_version: string | null; fw_board: string | null }>;
   presets: Array<{ id: string; label: string; tagline: string; profile: Profile }>;
-  voices: Array<{ name: string; label: string; styles: string[]; provider: "soniox" | "azure"; available: boolean }>;
+  voices: Array<{ name: string; label: string; styles: string[]; provider: "soniox" | "azure" | "elevenlabs" | "fish"; available: boolean }>;
   voiceWs: string;
   voiceTicket: string;
 };

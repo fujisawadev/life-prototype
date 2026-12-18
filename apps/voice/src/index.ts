@@ -3,6 +3,8 @@ import { WebSocketServer } from "ws";
 import { deliverDueReminders, ensureSchema, heartbeatAllWorlds, setSetting } from "@cp/core";
 import { handleBrowser } from "./browser";
 import { connectedDevices, deliverToDevices, handleDevice } from "./device";
+import { handleDeviceLive, liveEngine } from "./live";
+import { handleAgentApi } from "./agentApi";
 import { allFirmware, firmwareFile } from "./firmware";
 import { handleActivate, handleOta } from "./ota";
 import { sttAvailable } from "./stt";
@@ -42,6 +44,9 @@ const server = http.createServer(async (req, res) => {
       const body = req.method === "POST" ? await readBody(req) : "";
       return await handleOta(req, res, body);
     }
+    if (url.pathname.startsWith("/internal/")) {
+      return await handleAgentApi(req, res, url, req.method === "POST" ? await readBody(req) : "");
+    }
     res.writeHead(404);
     res.end("not found");
   } catch (e) {
@@ -54,7 +59,8 @@ const server = http.createServer(async (req, res) => {
 const wssBrowser = new WebSocketServer({ noServer: true });
 const wssDevice = new WebSocketServer({ noServer: true });
 wssBrowser.on("connection", (ws) => handleBrowser(ws));
-wssDevice.on("connection", (ws, req) => handleDevice(ws, req));
+// VOICE_ENGINE=gpt-live のときは、聞きながら話す音声モデルにつなぐ（試し用）
+wssDevice.on("connection", (ws, req) => (liveEngine() ? handleDeviceLive(ws, req) : handleDevice(ws, req)));
 
 server.on("upgrade", (req, socket, head) => {
   const path = new URL(req.url ?? "/", "http://localhost").pathname.replace(/\/$/, "");

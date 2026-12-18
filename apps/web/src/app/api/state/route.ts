@@ -1,4 +1,4 @@
-import { getSettings, listCharacters, PRESETS, q, VOICES } from "@cp/core";
+import { getSettings, listCharacters, PRESETS, q, ttsProviders, VOICES } from "@cp/core";
 import { withUser } from "@/lib/auth";
 import { voiceTicket } from "@/lib/session";
 
@@ -29,13 +29,7 @@ export const GET = withUser(async (userId) => {
     user: { login: u?.login ?? "", name: u?.name ?? "", call_name: u?.call_name ?? "" },
     devices,
     presets: PRESETS.map((p) => ({ id: p.id, label: p.label, tagline: p.tagline, profile: p.profile })),
-    voices: VOICES.map((v) => ({
-      ...v,
-      available:
-        v.provider === "azure"
-          ? !!(process.env.AZURE_SPEECH_KEY && process.env.AZURE_SPEECH_REGION)
-          : !!process.env.SONIOX_API_KEY,
-    })),
+    voices: VOICES.map((v) => ({ ...v, available: ttsProviders()[v.provider] })),
     voiceWs: process.env.VOICE_WS_URL || process.env.NEXT_PUBLIC_VOICE_WS || "",
     voiceTicket: voiceTicket(userId),
   });

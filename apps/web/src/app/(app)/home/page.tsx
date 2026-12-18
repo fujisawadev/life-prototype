@@ -15,7 +15,21 @@ type LifeLite = {
 };
 
 /** その子が「やったこと」として見せる記録の種類 */
-const DID = ["search", "note", "action", "rest", "talk_out", "request_done", "talk"];
+/**
+ * 「今日やったこと」に出す種類。ここは、その子の語りではなく、仕組みの側から見た事実（何をして、どうなったか）を出す場所。
+ * その子の言葉（log の action・考えたこと・感じたこと）は出さない。その子の目線は、日記の役目。
+ */
+const DID = ["thing", "world", "search", "note", "rest", "talk_out", "request_done", "talk", "move", "met", "give"];
+/** 仕組みの目線の1行にする */
+const didText = (e: { kind: string; text: string }) => {
+  if (e.kind === "rest") return "何もせず、ゆっくり過ごした";
+  if (e.kind === "thing") {
+    // 町では、前に場所や持ち主が付く（「ゲンの家で、ゲンの「…」で「…」をした結果：…」）
+    const m = e.text.match(/^(.*?)「(.+?)」で「(.+?)」をした結果：(.+?)(?:（進み具合|。|$)/);
+    if (m) return `${m[1]}${m[2]}で「${m[3]}」。${m[4]}`;
+  }
+  return e.text;
+};
 
 /** 気分の色：気分のよさ（valence）と高ぶり（arousal）から、点の色を決める */
 function moodColor(mind?: Inner["mind"], energy?: number): string {
@@ -52,10 +66,11 @@ export default function Home() {
   const online = devices.some((d) => d.online);
   const inner = life?.state.inner;
   const energy = inner?.body?.energy;
-  const seen = new Set<string>();
+  // 同じ内容が続くところは、いちばん古い1行にまとめる（休んでいた時間が、何行も並ばないように）
   const today = (life?.events ?? [])
     .filter((e) => DID.includes(e.kind) && isToday(e.world_time))
-    .filter((e) => (seen.has(e.text) ? false : (seen.add(e.text), true)))
+    .map((e) => ({ ...e, text: didText(e) }))
+    .filter((e, i, a) => a[i + 1]?.text !== e.text)
     .slice(0, 8);
   const doing = life?.state.doing?.what ?? active.state.doing?.what;
 
@@ -177,7 +192,7 @@ export default function Home() {
           <p className="mt-2 line-clamp-4 text-[15px] leading-[1.8] text-ink">{diary.text}</p>
         </Link>
       ) : (
-        <p className="mx-4 mt-2 text-sm text-sub">話した日の終わりに、{active.name}が日記を書きます。</p>
+        <p className="mx-4 mt-2 text-sm text-sub">1日の終わりに、{active.name}が日記を書きます。</p>
       )}
 
       {/* 子の切り替え */}

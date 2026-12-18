@@ -132,6 +132,10 @@ export default function Me() {
             {active.name}の頭の中（話したいこと・記録・内側の状態）
             {chevron}
           </Link>
+          <Link href="/lab" className="flex items-center justify-between py-3.5 text-[15px] text-ink">
+            キャラの実験台（声・声の出方・話し方を聴き比べる）
+            {chevron}
+          </Link>
           <Link href="/me/logs" className="flex items-center justify-between py-3.5 text-[15px] text-ink">
             返事の速さと費用の記録
             {chevron}

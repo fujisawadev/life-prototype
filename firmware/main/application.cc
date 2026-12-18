@@ -1477,7 +1477,8 @@ void Application::HandleIdleVoice() {
         return;
     }
     ESP_LOGI(TAG, "Voice heard while idle, start listening (preroll %d)", (int)idle_preroll_.size());
-    listening_mode_ = kListeningModeAutoStop;
+    // Sotto: with device AEC the device keeps listening while it speaks (realtime mode)
+    listening_mode_ = GetDefaultListeningMode();
     protocol_->SendStartListening(listening_mode_);
     while (!idle_preroll_.empty()) {
         protocol_->SendAudio(std::move(idle_preroll_.front()));

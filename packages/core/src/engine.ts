@@ -2,11 +2,15 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { getSettings, q, userOfCharacter, type Settings } from "./db";
-import { buildOpeningRequest, buildSystem, buildTurnNote, stripSpeechTags, type OpeningScene } from "./persona";
+import { buildOpeningRequest, buildSystem, buildTurnNote, coreBlock, stripSpeechTags, type OpeningScene } from "./persona";
 import type { Character, CharacterState, TurnMetrics } from "./types";
-import { addLifeEvent, heartbeat, jst, listNotes, openRequests, recentLife, selfFacts, soulOf, worldNow, worldOfCharacter } from "./life";
+import { VOICES } from "./presets";
+import { addLifeEvent, bondReasons, heartbeat, jst, listNotes, openRequests, recentLife, selfFacts, soulOf, worldNow, worldOfCharacter } from "./life";
+import { describeRoom, listThings, roomOn } from "./room";
+import { describeViews, loadOther, ownerRef, updateViews, type View } from "./others";
+import { addConcern, concernsOn, describeConcerns, openConcerns, settleConcern, type Concern } from "./concerns";
 import { getWeather, weatherText } from "./weather";
-import { appraise, describeInner, describeRelation, loadInner, saveInner, tickBody } from "./inner";
+import { appraise, describeInner, describeRelation, loadInner, saveInner, stanceNow, temperamentOf, tickBody, type Inner } from "./inner";
 
 let client: Anthropic | undefined;
 const ai = () => (client ??= new Anthropic());
@@ -39,7 +43,7 @@ export async function listCharacters(ownerId?: number): Promise<Character[]> {
 async function loadContext(characterId: string) {
   // しばらく起きていなければ、裏で起こしておく（会話は待たない）
   void heartbeat(characterId).catch((e) => console.error("heartbeat", e));
-  const [character, settings, user, facts, summaries, world, life, self, notes, requests] = await Promise.all([
+  const [character, settings, user, facts, summaries, world, life, self, notes, requests, concerns, reasons] = await Promise.all([
     getCharacter(characterId),
     getSettings(),
     userOfCharacter(characterId),
@@ -52,11 +56,15 @@ async function loadContext(characterId: string) {
       [characterId],
     ),
     worldOfCharacter(characterId),
-    recentLife(characterId, 16),
+    recentLife(characterId, 40),
     selfFacts(characterId, 30),
     listNotes(characterId),
     openRequests(characterId),
+    openConcerns(characterId),
+    bondReasons(characterId),
   ]);
+  const other = await ownerRef(characterId);
+  const views = other ? (await loadOther(characterId, other)).views : [];
   const weather = world ? weatherText(world.setting.location, await getWeather(world.setting.location)) : undefined;
   if (!character) throw new Error(`キャラが見つかりません: ${characterId}`);
   return {
@@ -72,12 +80,30 @@ async function loadContext(characterId: string) {
     requests,
     weather,
     soul: soulOf(characterId),
-    innerText: await loadInner(characterId).then((i) => `${describeInner(i)}\n${describeRelation(i)}`),
+    concerns: concernsOn() ? concerns : undefined,
+    room: roomOn() ? describeRoom(await listThings(characterId)) : undefined,
+    reasons,
+    other,
+    views,
+    innerText: innerTextOf(character.profile, await loadInner(characterId), reasons, views),
   };
 }
 
+/** 会話に渡す「いまの内側」：状態、関係（理由つき）、いまの相手への出方 */
+function innerTextOf(profile: Character["profile"], i: Inner, reasons: string[], views: View[] = []): string {
+  return [describeInner(i), describeRelation(i, reasons), describeViews(views), stanceNow(profile, i)].filter(Boolean).join("\n");
+}
+
 type Ctx = Awaited<ReturnType<typeof loadContext>>;
-type Live = { ctx: Promise<Ctx>; history: Array<{ role: "user" | "assistant"; text: string }>; hist: Promise<void> };
+type Live = {
+  ctx: Promise<Ctx>;
+  history: Array<{ role: "user" | "assistant"; text: string }>;
+  hist: Promise<void>;
+  /** この会話のうち、もう受け止め（気分・関係の更新）が済んだ発言の数 */
+  appraised: number;
+  /** 進行中の受け止め */
+  appraising?: Promise<void>;
+};
 /** 会話中はキャラ・設定・記憶を手元に持つ（返事のたびにデータベースを往復しないため） */
 const live = new Map<number, Live>();
 
@@ -96,11 +122,86 @@ function liveSession(sessionId: number, characterId: string): Live {
         history.unshift(...rows.reverse());
       })
       .catch((e) => console.error("history", e));
-    l = { ctx: loadContext(characterId), history, hist };
+    l = { ctx: loadContext(characterId), history, hist, appraised: 0 };
     l.ctx.catch(() => live.delete(sessionId));
     live.set(sessionId, l);
   }
   return l;
+}
+
+/**
+ * 聞きながら話す音声モデル（GPT-Live）に渡す、その子の指示文。
+ * 人格・記憶・暮らし・いまの状態・直近の会話を、1つの文章にまとめる。
+ */
+export async function liveVoiceContext(sessionId: number, characterId: string): Promise<{ instructions: string; gender: "f" | "m"; name: string; voice: string }> {
+  const l = liveSession(sessionId, characterId);
+  const ctx = await l.ctx;
+  await l.hist;
+  const system = buildSystem({
+    profile: ctx.character.profile,
+    userName: ctx.user.name,
+    callName: ctx.user.call_name,
+    facts: ctx.facts,
+    summaries: ctx.summaries,
+    settings: ctx.settings,
+    world: ctx.world,
+    life: ctx.life,
+    selfFacts: ctx.selfFacts,
+    soul: ctx.soul,
+    notes: ctx.notes,
+    requests: ctx.requests,
+    concerns: ctx.concerns,
+    room: ctx.room,
+    live: true,
+  });
+  const note = buildTurnNote({
+    profile: ctx.character.profile,
+    state: ctx.character.state,
+    settings: ctx.settings,
+    userName: ctx.user.name,
+    callName: ctx.user.call_name,
+    world: ctx.world,
+    weather: ctx.weather,
+    innerText: ctx.innerText,
+  });
+  const name = ctx.character.profile.identity.name;
+  const recent = l.history.slice(-20).map((h) => `${h.role === "user" ? "相手" : name}：${h.text}`).join("\n");
+  const gender = VOICES.find((v) => v.name === ctx.character.profile.voice.name)?.gender ?? "f";
+  return {
+    instructions: `${system}\n\n# いま\n${note}${recent ? `\n\n# 直近の会話（12時間以内）\n${recent}` : ""}`,
+    gender,
+    name,
+    voice: ctx.character.profile.voice.name,
+  };
+}
+
+/**
+ * 保存していない下書きのキャラで、返事を1つ書く（キャラの実験台用）。記憶や暮らしは使わず、人格と話し方だけで書く。
+ * 返すのは読み上げ用の文（演技タグつき）。
+ */
+export async function draftReply(
+  profile: Character["profile"],
+  userName: string,
+  messages: Array<{ role: "user" | "assistant"; text: string }>,
+): Promise<string> {
+  const settings = await getSettings();
+  const system = buildSystem({ profile, userName, callName: userName, facts: [], summaries: [], settings });
+  const res = await ai().messages.create({
+    model: settings.model,
+    max_tokens: 2000,
+    thinking: thinkingOff(settings.model),
+    system,
+    messages: messages.map((m) => ({ role: m.role, content: m.text })),
+  });
+  return res.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
+}
+
+/** 音声モデルが聞き取った・話した文を、会話の記録に残す */
+export function recordTurn(sessionId: number, role: "user" | "assistant", text: string): void {
+  const t = text.trim();
+  if (!t) return;
+  live.get(sessionId)?.history.push({ role, text: t });
+  bg(q(`insert into turns (session_id, role, text) values ($1, $2, $3)`, [sessionId, role, t]));
 }
 
 const bg = (p: Promise<unknown>) => p.catch((e) => console.error("db", e));
@@ -127,7 +228,18 @@ async function* streamReply(
   sessionId: number,
   characterId: string,
   userText: string | null,
-  opts: { opening?: boolean; scene?: OpeningScene; modelOverride?: Settings["model"] } = {},
+  opts: {
+    opening?: boolean;
+    scene?: OpeningScene;
+    modelOverride?: Settings["model"];
+    /**
+     * 返事を出してよいかの判定（自分への話しかけか）。これを待たずに返事を作り始め、
+     * 最初の文を出す前に結果を確かめる。false なら何も出さず、記録もしない。
+     */
+    gate?: Promise<boolean>;
+    /** 相手に遮られたら、返事づくりを止める */
+    signal?: AbortSignal;
+  } = {},
 ): AsyncGenerator<ReplyEvent> {
   const t0 = Date.now();
   const l = liveSession(sessionId, characterId);
@@ -146,6 +258,8 @@ async function* streamReply(
     soul: ctx.soul,
     notes: ctx.notes,
     requests: ctx.requests,
+    concerns: ctx.concerns,
+    room: ctx.room,
   });
   await l.hist;
   const history = l.history.slice(-20);
@@ -171,41 +285,126 @@ async function* streamReply(
       world: ctx.world,
       weather: ctx.weather,
       innerText: ctx.innerText,
+      recentOpenings: [...new Set(history.filter((h) => h.role === "assistant").slice(-3).map((h) => h.text.slice(0, 3)))],
+      askedLast: /[？?]\s*$/.test([...history].reverse().find((h) => h.role === "assistant")?.text ?? ""),
     }),
   } as unknown as Anthropic.MessageParam);
 
-  if (userText && !opts.opening) {
-    l.history.push({ role: "user", text: userText });
-    bg(q(`insert into turns (session_id, role, text) values ($1, 'user', $2)`, [sessionId, userText]));
-  }
+  const commitUser = () => {
+    if (userText && !opts.opening) {
+      l.history.push({ role: "user", text: userText });
+      bg(q(`insert into turns (session_id, role, text) values ($1, 'user', $2)`, [sessionId, userText]));
+    }
+  };
+  if (!opts.gate) commitUser();
 
-  const stream = ai().messages.stream({
-    model,
-    max_tokens: 400,
-    thinking: thinkingOff(model),
-    system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-    messages,
-  });
+  const open = () => {
+    const s = ai().messages.stream({
+      model,
+      // 上限は、返事の長さを決めるものではない（長さは指示と状態で決まる）。Sonnet 5.5 は、返事の前に考えることがあり、
+      // その分もこの上限に数えられる。400 だと、考えるだけで使い切って、返事が空や途中切れになった（2026-12-15 の町の試験、5日目）
+      max_tokens: 2000,
+      thinking: thinkingOff(model),
+      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+      messages,
+    });
+    // 判定を待たずに作り始めた返事は、判定が no なら止めて捨てる
+    s.on("error", () => {});
+    return s;
+  };
+  let stream = open();
+  /**
+   * 直前に渡した確認の文（「あなたは◯◯。一人称…」）を、そのまま返事として言い始めることが、まれにある
+   * （2026-12-15 の試験で、Sonnet 5.5 の約70回の返事のうち1回）。声に出る前に気づいて、1回だけ作り直す。
+   */
+  const leakHead = `あなたは${ctx.character.profile.identity.name}。`;
+  let retried = false;
+  let gateOk: boolean | undefined = opts.gate ? undefined : true;
+  const passGate = async () => {
+    if (gateOk === undefined) {
+      gateOk = await opts.gate!.catch(() => true);
+      if (gateOk) commitUser();
+      else stream.abort();
+    }
+    return gateOk;
+  };
 
   let full = "";
+  /**
+   * かっこ書き（気持ちや状況の説明）を、声に出す前に取り除く。
+   * 指示で禁じていても、ときどき「（うれしそうに）」「（ハルの気分：…）」のように漏れるため、仕組みで止める。
+   */
+  let parenDepth = 0;
+  /** ＊ため息まじりに＊ のように、星印で囲んだト書きの中にいるか */
+  let inStars = false;
+  let rawAll = "";
+  const dropParens = (chunk: string): string => {
+    let out = "";
+    for (const ch of chunk) {
+      if (ch === "*" || ch === "＊") inStars = !inStars;
+      else if (ch === "\n" && inStars) inStars = false; // 閉じ忘れは、行の終わりで打ち切る
+      else if (inStars) continue;
+      else if (ch === "（" || ch === "(") parenDepth++;
+      else if ((ch === "）" || ch === ")") && parenDepth > 0) parenDepth--;
+      else if (parenDepth === 0) out += ch;
+    }
+    return out;
+  };
+  /** 遮られたとき：そこまでの返事を、途中で切れた形で残す（次の返事が流れを踏まえられるように） */
+  const cutShort = () => {
+    stream.abort();
+    const said = stripSpeechTags(full);
+    if (gateOk && said) {
+      l.history.push({ role: "assistant", text: `${said}…` });
+      bg(q(`insert into turns (session_id, role, text) values ($1, 'assistant', $2)`, [sessionId, `${said}…`]));
+    }
+  };
   let buf = "";
   let firstTokenMs = -1;
   let firstSentenceMs = -1;
+  attempt: while (true) {
   for await (const ev of stream) {
+    if (opts.signal?.aborted) return cutShort();
     if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") {
       if (firstTokenMs < 0) firstTokenMs = Date.now() - t0;
-      full += ev.delta.text;
-      buf += ev.delta.text;
+      rawAll += ev.delta.text;
+      const spoken = dropParens(ev.delta.text);
+      full += spoken;
+      buf += spoken;
+      const head = full.trimStart();
+      if (head.startsWith(leakHead)) {
+        stream.abort();
+        console.error("reply: 確認の文をそのまま言い始めた。作り直す", { retried });
+        if (retried) return;
+        retried = true;
+        full = buf = rawAll = "";
+        parenDepth = 0;
+        inStars = false;
+        stream = open();
+        continue attempt;
+      }
+      // まだ見分けがつかないうちは、声に出さずに待つ
+      if (leakHead.startsWith(head)) continue;
       let idx: number;
       while ((idx = buf.search(SENTENCE_END)) >= 0) {
         const sentence = buf.slice(0, idx + 1).trim();
         buf = buf.slice(idx + 1);
         if (stripSpeechTags(sentence)) {
+          if (!(await passGate())) return;
           if (firstSentenceMs < 0) firstSentenceMs = Date.now() - t0;
           yield { type: "sentence", text: stripSpeechTags(sentence), speech: sentence, atMs: Date.now() - t0 };
         }
       }
     }
+  }
+  break;
+  }
+  if (!(await passGate())) return;
+  if (opts.signal?.aborted) return cutShort();
+  // 返事がまるごとかっこの中だったときは、かっこだけ外して、中身を声に出す（黙ってしまわないように）
+  if (!stripSpeechTags(full) && stripSpeechTags(rawAll.replace(/[（）()*＊]/g, ""))) {
+    full = rawAll.replace(/[（）()*＊]/g, "");
+    buf = full;
   }
   const rest = buf.trim();
   if (stripSpeechTags(rest)) {
@@ -237,14 +436,60 @@ async function* streamReply(
     JSON.stringify(metrics),
   ]);
   yield { type: "done", text, metrics };
+  if (!opts.opening) feelMidway(sessionId, characterId, l, ctx);
 }
 
-export function reply(sessionId: number, characterId: string, userText: string, modelOverride?: Settings["model"]) {
-  return streamReply(sessionId, characterId, userText, { modelOverride });
+/** 何往復ごとに、会話の途中で受け止めるか */
+const FEEL_EVERY_USER_TURNS = 3;
+
+/**
+ * 会話の途中でも、気分と関係を動かす（会話の最初に読んだ状態のまま最後まで話すと、
+ * きつい一言を言われても、うれしい知らせを聞いても、その会話の中では何も変わらない）。
+ * 返事は待たせない。受け止めが終わったら、次の返事から新しい状態が話し方に出る。
+ */
+function feelMidway(sessionId: number, characterId: string, l: Live, ctx: Ctx): void {
+  if (l.appraising) return;
+  l.appraising = (async () => {
+    const turns = await q<{ role: string; text: string }>(`select role, text from turns where session_id = $1 order by id`, [sessionId]);
+    const fresh = turns.slice(l.appraised);
+    if (fresh.filter((t) => t.role === "user").length < FEEL_EVERY_USER_TURNS) return;
+    const name = ctx.character.name;
+    const felt = await appraise({
+      name,
+      profile: ctx.character.profile,
+      soul: ctx.soul,
+      inner: await loadInner(characterId),
+      withUser: true,
+      happened: `窓（本体）で相手と話している途中。\n${fresh.map((t) => `${t.role === "user" ? "相手" : name}：${t.text}`).join("\n")}`,
+    });
+    if (!felt) return;
+    l.appraised = turns.length;
+    await saveInner(characterId, felt.inner, "相手と話している途中");
+    if (felt.relationWhy) {
+      await addLifeEvent(characterId, "bond", felt.relationWhy, felt.relationDelta);
+      ctx.reasons = [...ctx.reasons, felt.relationWhy].slice(-5);
+    }
+    ctx.innerText = innerTextOf(ctx.character.profile, felt.inner, ctx.reasons);
+  })()
+    .catch((e) => console.error("feelMidway", e))
+    .finally(() => {
+      l.appraising = undefined;
+    });
 }
 
-export function opening(sessionId: number, characterId: string, scene: OpeningScene = "arrived") {
-  return streamReply(sessionId, characterId, null, { opening: true, scene });
+export function reply(
+  sessionId: number,
+  characterId: string,
+  userText: string,
+  modelOverride?: Settings["model"],
+  gate?: Promise<boolean>,
+  signal?: AbortSignal,
+) {
+  return streamReply(sessionId, characterId, userText, { modelOverride, gate, signal });
+}
+
+export function opening(sessionId: number, characterId: string, scene: OpeningScene = "arrived", signal?: AbortSignal) {
+  return streamReply(sessionId, characterId, null, { opening: true, scene, signal });
 }
 
 /** 音声側の計測値を、最後の返事の記録に足す */
@@ -256,11 +501,10 @@ export async function addTurnMetrics(sessionId: number, extra: Partial<TurnMetri
 }
 
 const SessionDigest = z.object({
-  summary: z.string().describe("この会話のあらすじ。2〜3文。あとで思い出すため"),
+  summary: z.string().describe("この会話のあらすじ。2〜3文。あとで思い出すため。「あした」「あさって」「来週」などは、必ず日付に直して書く（例：12/17 に面接）"),
   facts: z
     .array(z.string())
     .describe("相手について新しく分かった、長く覚えておく価値のある事実。各1文。予定は日付つきで。なければ空"),
-  diary: z.string().describe("キャラ自身の視点で書く、今日の短い日記。3〜4文。キャラの口調で"),
   userName: z.string().describe("相手が名乗った名前や呼んでほしい名前。分からなければ空文字"),
   selfFacts: z
     .array(z.string())
@@ -278,6 +522,31 @@ const SessionDigest = z.object({
       }),
     )
     .describe("この会話で相手からキャラに頼まれたこと。キャラが引き受けたかどうかに関係なく、相手がはっきり頼んだものだけ。なければ空"),
+  concerns: z
+    .array(
+      z.object({
+        about: z.enum(["user", "self"]).describe("user＝相手のこと（相手の予定、悩み、体調、結果待ちのこと）。self＝キャラ自身のこと（言いそびれた、気まずくなった、約束した、うまく返せなかった）"),
+        text: z.string().describe("キャラの気持ちとして、何が気になっているかを1文で。例：「金曜の面接、うまくいったかな」「さっき、きつく言いすぎたかも」"),
+        origin: z.string().describe("もとになった出来事を、短く1文で。例：「12/14、相手が金曜に転職の面接があると言っていた」"),
+        need: z.enum(["connect", "care", "play", "know", "grow", "own"]).describe("どの欲求から来ているか。相手との関係のこと＝connect、相手を気にかける・役に立ちたい＝care、ふざけたい・面白がりたい＝play、知りたい＝know、うまくなりたい＝grow、自分で決めたい＝own"),
+        weight: z.number().describe("重さ。1＝少し気になる、2＝気になる、3＝とても気になる"),
+        ripeAt: z.string().describe("結果が出る・聞けるようになる日時。日本時間で「YYYY-MM-DD HH:mm」。相手の予定がこれからなら、その予定が終わるころ。いつでも聞けるなら空文字"),
+      }),
+    )
+    .describe(
+      "この会話で、キャラの心に新しく残った気がかり（まだ済んでいないこと）。ふつうは0か1つ。多くて2つ。入れるのは、(1) これから結果が出ること（面接、試験、通院、返事待ち）、(2) 相手が困っている・迷っている・けんかしていること、(3) 体調、(4) キャラが言いそびれた・言いすぎた・気まずくなったこと、(5) キャラが相手に向けて言ったこと・したことが、どう受け取られたのか、まだわからなくて気になっていること、だけ。入れないもの：その場で済んだ雑談、「もっと詳しく聞きたい」というだけの興味、「疲れていた」などその日かぎりの様子、すでに抱えている気がかりと同じ・その続きのもの",
+    ),
+  views: z
+    .object({
+      add: z.array(z.string()).describe("新しく持った見立て。各1文、キャラの言葉で。ふつうは0か1つ。多くて2つ"),
+      drop: z.array(z.number()).describe("これまでの見立てのうち、この会話で当てはまらなくなった・書き換えたいものの番号"),
+    })
+    .describe(
+      "キャラが、相手という人をどう読んでいるか（見立て）の更新。事実ではなく、キャラの解釈。この会話で、キャラが言ったこと・したことに相手がどう返したかから、キャラの性格なりに読み取ったこと。外れていてよい。確信がなければ「〜なのかも」と書く。同じ反応でも、「この人はこういう人だ」と読むか、「まだ仲が浅いからか」と読むか、「たまたま今日は疲れていたのか」と読むかは、キャラ次第で、どれと決まっているわけではない。相手について分かった事実（仕事、予定、好きなもの）は facts に入れ、ここには入れない。とくに読み取るものがなければ、両方とも空",
+    ),
+  settled: z
+    .array(z.object({ id: z.number().describe("済んだ気がかりの番号"), outcome: z.string().describe("どう済んだかを1文で") }))
+    .describe("「いま抱えている気がかり」のうち、この会話で済んだもの（結果を聞けた、解決した、仲直りした、治った、相手がもういいと言った、もう意味がなくなった）。迷ったら、済んだことにする。なければ空"),
 });
 
 /** 「YYYY-MM-DD HH:mm」（日本時間）を Date に */
@@ -295,6 +564,10 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
     [sessionId],
   );
   const s = sessions[0];
+  // 途中の受け止めが走っていれば、終わるのを待つ（同じ発言を2回受け止めないため）
+  const l = live.get(sessionId);
+  await l?.appraising;
+  const appraised = l?.appraised ?? 0;
   live.delete(sessionId);
   if (!s || s.summarized) return { summarized: false };
   await q(`update sessions set ended_at = now() where id = $1`, [sessionId]);
@@ -309,17 +582,19 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
   const transcript = turns
     .map((t) => `${t.role === "user" ? "相手" : ctx.character.name}：${t.text}`)
     .join("\n");
-  const res = await ai().messages.parse({
+  // 出力が途中で切れて読めないことがあるので、1回だけやり直す
+  const digest = () => ai().messages.parse({
     model: "claude-haiku-5-5",
-    max_tokens: 2000,
+    max_tokens: 4000,
     output_config: { format: zodOutputFormat(SessionDigest) },
     messages: [
       {
         role: "user",
-        content: `あなたは会話の記録係です。次は「${ctx.character.name}」と相手の会話です。現在時刻は ${jst(new Date()).label}（日本時間、${new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ")}）。すでに覚えている事実は次のとおりです。重複する事実は出さないでください。\n\n# すでに覚えている事実（相手について）\n${ctx.facts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# キャラがすでに自分について言ったこと\n${ctx.selfFacts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# 話したいことリスト（番号つき）\n${ctx.notes.filter((n) => n.kind === "to_tell").map((n) => `- (${n.id}) ${n.title}`).join("\n") || "- なし"}\n\n# 会話前のキャラの気分\n${ctx.character.state.mood ? `${ctx.character.state.mood.label}（${ctx.character.state.mood.why}）` : "ふつう"}\n\n# 会話\n${transcript}`,
+        content: `あなたは会話の記録係です。次は「${ctx.character.name}」と相手の会話です。${ctx.character.profile.core ? `\n\n# ${ctx.character.name}の性格（日記と「自分について言ったこと」は、この性格・口調のままに書く）\n${coreBlock({ ...ctx.character.profile.core, lines: [] })}\n\n` : ""}現在時刻は ${jst(new Date()).label}（日本時間、${new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 16).replace("T", " ")}）。すでに覚えている事実は次のとおりです。重複する事実は出さないでください。\n\n# すでに覚えている事実（相手について）\n${ctx.facts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# キャラがすでに自分について言ったこと\n${ctx.selfFacts.map((f) => `- ${f}`).join("\n") || "- なし"}\n\n# 話したいことリスト（番号つき）\n${ctx.notes.filter((n) => n.kind === "to_tell").map((n) => `- (${n.id}) ${n.title}`).join("\n") || "- なし"}\n\n# キャラがいま抱えている気がかり（番号つき）\n${describeConcerns(ctx.concerns ?? [])}\n\n# キャラが、相手という人についてこれまでに持っている見立て（番号つき）\n${ctx.views.map((v) => `- (${v.id}) ${v.text}`).join("\n") || "- まだない"}\n\n# 会話前のキャラの気分\n${ctx.character.state.mood ? `${ctx.character.state.mood.label}（${ctx.character.state.mood.why}）` : "ふつう"}\n\n# 会話\n${transcript}`,
       },
     ],
   });
+  const res = await digest().catch((e) => (console.error("digest", e), digest()));
   const d = res.parsed_output;
   if (!d) return { summarized: false };
   const cid = s.character_id;
@@ -335,13 +610,7 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
       sessionId,
     ]);
   }
-  if (d.diary) {
-    await q(`insert into memories (character_id, kind, text, session_id) values ($1, 'diary', $2, $3)`, [
-      cid,
-      d.diary,
-      sessionId,
-    ]);
-  }
+  // 日記は、ここでは書かない。1日の終わりに、その日の暮らしと会話の両方から書く（life.ts の writeDiary）
   if (d.userName) {
     await q(
       `update app_user set name = $1 where id = (select owner_id from characters where id = $2) and (name = '' or name = 'あなた')`,
@@ -364,6 +633,20 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
     await addLifeEvent(cid, "request", `頼まれた：${r.what}${due ? `（${jst(due).label}）` : ""}`);
     if (r.kind === "research") research = true;
   }
+  if (concernsOn()) {
+    for (const x of d.settled ?? []) {
+      if (await settleConcern(cid, x.id, x.outcome)) await addLifeEvent(cid, "concern_done", x.outcome);
+    }
+    for (const c of (d.concerns ?? []).slice(0, 2)) {
+      await addConcern(cid, { about: c.about, text: c.text, origin: c.origin, source: c.about === "user" ? "user" : "self", need: c.need, weight: c.weight, ripeAt: parseJst(c.ripeAt), sessionId });
+      await addLifeEvent(cid, "concern", c.text);
+    }
+  }
+  // 見立て：相手をどう読んだか。相手ごとに持つ
+  if (ctx.other && d.views && (d.views.add?.length || d.views.drop?.length)) {
+    const ch = await updateViews(cid, ctx.other, d.views);
+    for (const t of ch.added) await addLifeEvent(cid, "view", t);
+  }
   if (d.toldIds?.length) {
     await q(`update notes set status = 'done', updated_at = now() where character_id = $1 and kind = 'to_tell' and id = any($2::int[])`, [cid, d.toldIds]);
   }
@@ -377,17 +660,22 @@ export async function endSession(sessionId: number): Promise<{ summarized: boole
     JSON.stringify({ talkDays, lastTalkedAt: nowW.toISOString(), totalTurns: (fresh.totalTurns ?? 0) + userTurns }),
   ]);
   // 体の層：会話した分だけ人恋しさが満たされ、少し疲れる。心の層：会話をどう受け止めたか
-  const inner = tickBody(await loadInner(cid), nowW, { talkTurns: userTurns });
-  const felt = await appraise({
-    name: ctx.character.name,
-    profile: ctx.character.profile,
-    soul: ctx.soul,
-    inner,
-    withUser: true,
-    happened: `窓（本体）で相手と話した。\nあらすじ：${d.summary}\n\n会話：\n${transcript.split("\n").slice(-30).join("\n")}`,
-  }).catch((e) => (console.error("appraise", e), undefined));
+  const inner = tickBody(await loadInner(cid), nowW, { talkTurns: userTurns }, temperamentOf(ctx.character.profile));
+  // 途中で受け止めた分は除き、残りだけを受け止める
+  const rest = transcript.split("\n").slice(appraised);
+  const felt = rest.length
+    ? await appraise({
+        name: ctx.character.name,
+        profile: ctx.character.profile,
+        soul: ctx.soul,
+        inner,
+        withUser: true,
+        happened: `窓（本体）で相手と話した。\nあらすじ：${d.summary}\n\n会話${appraised ? "（終わりの部分）" : ""}：\n${rest.slice(-30).join("\n")}`,
+      }).catch((e) => (console.error("appraise", e), undefined))
+    : undefined;
   await saveInner(cid, felt?.inner ?? inner, "相手と話した");
   if (felt) await addLifeEvent(cid, "feeling", `${felt.label}。${felt.why}`);
+  if (felt?.relationWhy) await addLifeEvent(cid, "bond", felt.relationWhy, felt.relationDelta);
   await q(`update sessions set summarized = true where id = $1`, [sessionId]);
   // 調べものを頼まれたら、30分を待たずにすぐ起こす
   if (research) void heartbeat(cid, { force: true }).catch((e) => console.error("heartbeat", e));

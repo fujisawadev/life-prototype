@@ -26,7 +26,7 @@ function Bubble(props: { mine: boolean; children: React.ReactNode; meta?: string
     <div className={`flex flex-col ${props.mine ? "items-end" : "items-start"}`}>
       {props.label && <p className="mb-1 px-1 text-[11px] font-medium text-sub">{props.label}</p>}
       <div
-        className={`max-w-[78%] whitespace-pre-wrap rounded-[20px] px-4 py-2.5 text-[15px] leading-[1.6] ${
+        className={`max-w-[78%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[20px] px-4 py-2.5 text-[15px] leading-[1.6] ${
           props.mine ? `rounded-br-md bg-ink text-white ${props.faint ? "opacity-60" : ""}` : "rounded-bl-md bg-paper2 text-ink"
         }`}
       >
@@ -149,16 +149,21 @@ export function TalkTab(props: { state: AppState; characterId: string; onAfter: 
         <div ref={bottom} />
       </div>
 
-      <div className="sticky bottom-[61px] z-10 bg-white/85 px-4 pb-3 pt-2 backdrop-blur-xl">
-        {status && (
-          <p className="mb-2 flex items-center justify-center gap-1.5 text-xs font-medium text-sub">
-            {listening && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#FF3B30]" />}
-            {status}
-          </p>
-        )}
+      {/* 高さと幅を固定する：状態の表示や送るボタンの出し入れで、入力欄や会話がずれない */}
+      <div className="sticky bottom-[calc(63px+env(safe-area-inset-bottom))] z-10 bg-white/85 px-4 pb-3 pt-2 backdrop-blur-xl">
+        <p className="mb-2 flex h-4 items-center justify-center gap-1.5 truncate text-xs font-medium text-sub">
+          {status ? (
+            <>
+              {listening && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#FF3B30]" />}
+              <span className="truncate">{status}</span>
+            </>
+          ) : (
+            talk.status === "idle" && !text && <span className="truncate text-[11px] font-normal text-note">マイクは長押しで話す（タップで開始、もう一度で停止）</span>
+          )}
+        </p>
         <div className="flex items-center gap-2">
           <form
-            className="flex h-11 flex-1 items-center rounded-full bg-paper2 pl-4 pr-1"
+            className="flex h-11 min-w-0 flex-1 items-center rounded-full bg-paper2 pl-4 pr-1"
             onSubmit={(e) => {
               e.preventDefault();
               send();
@@ -170,11 +175,15 @@ export function TalkTab(props: { state: AppState; characterId: string; onAfter: 
               value={text}
               onChange={(e) => setText(e.target.value)}
             />
-            {text.trim() && (
-              <button aria-label="送る" disabled={talk.status === "thinking"} className="flex h-9 w-9 items-center justify-center rounded-full bg-ink disabled:opacity-30">
-                <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="#fff" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
-              </button>
-            )}
+            <button
+              aria-label="送る"
+              aria-hidden={!text.trim()}
+              tabIndex={text.trim() ? 0 : -1}
+              disabled={talk.status === "thinking" || !text.trim()}
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ink transition-[opacity,transform] duration-150 ${text.trim() ? "scale-100 opacity-100 disabled:opacity-30" : "pointer-events-none scale-75 opacity-0"}`}
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="#fff" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+            </button>
           </form>
           <button
             aria-label="押して話す"
@@ -196,7 +205,6 @@ export function TalkTab(props: { state: AppState; characterId: string; onAfter: 
             </svg>
           </button>
         </div>
-        {talk.status === "idle" && !text && <p className="mt-1.5 text-center text-[11px] text-note">マイクは長押しで話す。タップで始めて、もう一度タップで止める</p>}
       </div>
     </div>
   );
@@ -209,7 +217,7 @@ export function DiaryTab({ characterId }: { characterId: string }) {
   }, [characterId]);
   return (
     <div className="space-y-3 px-4 py-4">
-      <p className="px-1 text-[13px] text-sub">話した日の終わりに、この子が自分の言葉で書く日記です。</p>
+      <p className="px-1 text-[13px] text-sub">1日の終わりに、この子が自分の言葉で書く日記です。</p>
       {diary?.length === 0 && <p className="py-12 text-center text-sm text-note">まだ日記はありません。2回以上やりとりすると書かれます。</p>}
       {diary?.map((d) => (
         <article key={d.id} className="card">
@@ -372,6 +380,12 @@ const KIND: Record<string, string> = {
   self: "自分のこと",
   request: "頼まれた",
   request_done: "頼まれごと",
+  bond: "関係が動いた",
+  concern: "気がかり",
+  concern_done: "気がかりが済んだ",
+  world: "部屋で起きた",
+  thing: "物でした",
+  view: "相手をこう読んだ",
 };
 export const NOTE_KIND: Record<string, string> = { note: "ノート", project: "やりかけ", collection: "コレクション" };
 const jstParts = (iso: string) => {
