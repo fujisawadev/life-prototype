@@ -8,6 +8,9 @@ const services = {
 const containerVariables = [
   "DATABASE_URL", "PGSSL", "ANTHROPIC_API_KEY", "SONIOX_API_KEY", "SONIOX_MODEL",
   "SONIOX_TTS_MODEL", "TTS_CONCURRENCY", "DEVICE_TOKEN", "SESSION_SECRET",
+  // 声（ElevenLabs・Fish）と、暮らし・町のスイッチ（2026-12-18、個人の試作と同じ動きにする）
+  "ELEVENLABS_API_KEY", "ELEVENLABS_TTS_MODEL", "FISH_API_KEY",
+  "SOTTO_ROOM", "SOTTO_TOWN", "SOTTO_DRIVES", "SOTTO_CONCERNS", "SOTTO_REPLY_MODEL",
 ];
 
 function serviceFor(url) {

@@ -6,6 +6,13 @@
   "workers_dev": true,
   "preview_urls": false,
   "triggers": { "crons": ["* * * * *"] },
+  // 秘密でない設定（キーは secret で入れる）。暮らし・町を動かす（2026-12-18）
+  "vars": {
+    "SOTTO_ROOM": "on",
+    "SOTTO_TOWN": "on",
+    "SOTTO_DRIVES": "off",
+    "SOTTO_REPLY_MODEL": "claude-sonnet-5-5"
+  },
   "containers": [
     {
       "class_name": "SottoContainer",
