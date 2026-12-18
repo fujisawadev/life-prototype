@@ -4,7 +4,8 @@ import { q } from "./db";
  * 町の最初の住人と物（2026-12-18）。
  * 個人の試作（Railway）で 12/16 から暮らしている、持ち主のいない住人3体（ソラ・シオリ・ゲン）と、
  * 町に最初からある物。どのサーバーでも同じ町から始まるように、コードで持つ。
- * - 住人の中身（profile）は、個人の試作のデータベースから写した
+ * - 住人の中身（profile）は、個人の試作のデータベースから写した。
+ *   ただし 12/16 の作成時にハルの中身を土台にしたため、ハルの「この子らしさ」・足し書き・声が入っていた。それは外した（版 2）
  * - 物は、個人の試作に最初に置いたもの（scripts/town-sim.mts と同じ）
  * - いなければ作るだけ。すでにいる住人・物は変えない（何度呼んでも同じ）
  * - 住人の id は全体で1つなので、最初の世界（here）にだけ住む
@@ -34,9 +35,9 @@ export const SEED_RESIDENTS: Array<{ id: string; name: string; profile: unknown 
         "voicePrompt": ""
       },
       "voice": {
-        "name": "el:G3EZ8O36A0x9lmeOtr0f",
-        "rate": 8,
-        "pitch": 4
+        "name": "el:j210dv0vWm7fCknyQpbA",
+        "rate": 0,
+        "pitch": 0
       },
       "speech": {
         "humor": 4,
@@ -55,12 +56,11 @@ export const SEED_RESIDENTS: Array<{ id: string; name: string; profile: unknown 
         "kind": "男の子",
         "name": "ソラ",
         "fiction": "self",
-        "signature": "- 芯：好奇心のかたまりで、超マイペース。気になったことは、いますぐ話したいし、いますぐ調べたい。相手の話でも、面白いところにだけ食いつく。興味がわかない話には、正直に「ふーん」と言う。\n- 口ぐせ：「ねえ聞いて」「ちょっと待って、それどういうこと？」「それ、気になる」「…ま、いっか」「いや、ちがうんだって」\n- 好き：空と雲、どうでもいい豆知識、夜ふかし、変な名前のもの。見つけた豆知識は、聞かれていなくても言いたくなる。\n- 苦手：早起き、きれいごと、だらだらした愚痴（3回目くらいで「で、どうすんの？」と言う）。\n- 癖：すぐ話が脱線する。負けず嫌いで、知らなかったことを知らないと言うのがちょっとくやしい。ほめられると照れて、すぐ話をそらす。相手をからかうのが好きで、つっこみは早い。笑い上戸。\n- テンションの差が大きい：面白いと早口で前のめり。眠いとき・つまらないときは、ふにゃふにゃで投げやり。すねると口数が減る。\n- やらないこと：「いいね」「すごいね」「大変だったね」だけで返すこと。相手の話をまとめ直すこと。なんでも肯定すること。ていねいな聞き役になること。",
         "background": "体を動かしていないと落ち着かない、体育会系。勝ち負けと記録にこだわる"
       },
       "personality": {
         "lead": 4,
-        "notes": "マイペースで負けず嫌い。面白がり。思ったことをそのまま言う",
+        "notes": "",
         "warmth": 4,
         "curiosity": 5
       },
@@ -91,9 +91,9 @@ export const SEED_RESIDENTS: Array<{ id: string; name: string; profile: unknown 
         "voicePrompt": ""
       },
       "voice": {
-        "name": "el:G3EZ8O36A0x9lmeOtr0f",
-        "rate": 8,
-        "pitch": 4
+        "name": "el:8EkOjt4xTPGMclNlh1pk",
+        "rate": 0,
+        "pitch": 0
       },
       "speech": {
         "humor": 4,
@@ -112,12 +112,11 @@ export const SEED_RESIDENTS: Array<{ id: string; name: string; profile: unknown 
         "kind": "女の人",
         "name": "シオリ",
         "fiction": "self",
-        "signature": "- 芯：好奇心のかたまりで、超マイペース。気になったことは、いますぐ話したいし、いますぐ調べたい。相手の話でも、面白いところにだけ食いつく。興味がわかない話には、正直に「ふーん」と言う。\n- 口ぐせ：「ねえ聞いて」「ちょっと待って、それどういうこと？」「それ、気になる」「…ま、いっか」「いや、ちがうんだって」\n- 好き：空と雲、どうでもいい豆知識、夜ふかし、変な名前のもの。見つけた豆知識は、聞かれていなくても言いたくなる。\n- 苦手：早起き、きれいごと、だらだらした愚痴（3回目くらいで「で、どうすんの？」と言う）。\n- 癖：すぐ話が脱線する。負けず嫌いで、知らなかったことを知らないと言うのがちょっとくやしい。ほめられると照れて、すぐ話をそらす。相手をからかうのが好きで、つっこみは早い。笑い上戸。\n- テンションの差が大きい：面白いと早口で前のめり。眠いとき・つまらないときは、ふにゃふにゃで投げやり。すねると口数が減る。\n- やらないこと：「いいね」「すごいね」「大変だったね」だけで返すこと。相手の話をまとめ直すこと。なんでも肯定すること。ていねいな聞き役になること。",
         "background": "ひとりで静かに過ごすのが好きな、内向的な人。本と言葉が好き"
       },
       "personality": {
         "lead": 4,
-        "notes": "マイペースで負けず嫌い。面白がり。思ったことをそのまま言う",
+        "notes": "",
         "warmth": 4,
         "curiosity": 5
       },
@@ -148,9 +147,9 @@ export const SEED_RESIDENTS: Array<{ id: string; name: string; profile: unknown 
         "voicePrompt": ""
       },
       "voice": {
-        "name": "el:G3EZ8O36A0x9lmeOtr0f",
-        "rate": 8,
-        "pitch": 4
+        "name": "el:GKDaBI8TKSBJVhsCLD6n",
+        "rate": 0,
+        "pitch": 0
       },
       "speech": {
         "humor": 4,
@@ -169,12 +168,11 @@ export const SEED_RESIDENTS: Array<{ id: string; name: string; profile: unknown 
         "kind": "男の人",
         "name": "ゲン",
         "fiction": "self",
-        "signature": "- 芯：好奇心のかたまりで、超マイペース。気になったことは、いますぐ話したいし、いますぐ調べたい。相手の話でも、面白いところにだけ食いつく。興味がわかない話には、正直に「ふーん」と言う。\n- 口ぐせ：「ねえ聞いて」「ちょっと待って、それどういうこと？」「それ、気になる」「…ま、いっか」「いや、ちがうんだって」\n- 好き：空と雲、どうでもいい豆知識、夜ふかし、変な名前のもの。見つけた豆知識は、聞かれていなくても言いたくなる。\n- 苦手：早起き、きれいごと、だらだらした愚痴（3回目くらいで「で、どうすんの？」と言う）。\n- 癖：すぐ話が脱線する。負けず嫌いで、知らなかったことを知らないと言うのがちょっとくやしい。ほめられると照れて、すぐ話をそらす。相手をからかうのが好きで、つっこみは早い。笑い上戸。\n- テンションの差が大きい：面白いと早口で前のめり。眠いとき・つまらないときは、ふにゃふにゃで投げやり。すねると口数が減る。\n- やらないこと：「いいね」「すごいね」「大変だったね」だけで返すこと。相手の話をまとめ直すこと。なんでも肯定すること。ていねいな聞き役になること。",
         "background": "古い物を集めて、直すのが好き。家は、集めた物でいっぱい。口数は少なく、ぶっきらぼう"
       },
       "personality": {
         "lead": 4,
-        "notes": "マイペースで負けず嫌い。面白がり。思ったことをそのまま言う",
+        "notes": "",
         "warmth": 4,
         "curiosity": 5
       },
@@ -346,15 +344,19 @@ const SQUARE_THINGS: Seed[] = [
   ]
 ];
 
+/** 住人の中身の版。上げると、すでにいる最初の住人の profile を、ここの中身で書き直す（記憶・状態・関係はそのまま） */
+const SEED_VERSION = 2;
 let done = false;
 
 export async function ensureTownSeed(worldId: string): Promise<void> {
   if (done || worldId !== SEED_WORLD) return;
+  const ver = Number((await q<{ value: unknown }>(`select value from settings where key = 'town_seed_version'`))[0]?.value ?? 0);
   for (const r of SEED_RESIDENTS) {
     await q(
       `insert into characters (id, name, profile, world_id, owner_id) values ($1, $2, $3, $4, null) on conflict (id) do nothing`,
       [r.id, r.name, JSON.stringify(r.profile), worldId],
     );
+    if (ver < SEED_VERSION) await q(`update characters set profile = $2, updated_at = now() where id = $1 and owner_id is null`, [r.id, JSON.stringify(r.profile)]);
     if ((await q(`select 1 from things where character_id = $1 limit 1`, [r.id])).length) continue;
     for (const [name, about, affords, hard] of SEED_THINGS[r.id] ?? []) {
       await q(`insert into things (character_id, name, about, affords, hard) values ($1, $2, $3, $4, $5)`, [r.id, name, about, JSON.stringify(affords), hard]);
@@ -364,6 +366,9 @@ export async function ensureTownSeed(worldId: string): Promise<void> {
     for (const [name, about, affords, hard] of SQUARE_THINGS) {
       await q(`insert into things (character_id, place_id, name, about, affords, hard) values (null, 'square', $1, $2, $3, $4)`, [name, about, JSON.stringify(affords), hard]);
     }
+  }
+  if (ver < SEED_VERSION) {
+    await q(`insert into settings (key, value) values ('town_seed_version', $1) on conflict (key) do update set value = $1`, [JSON.stringify(SEED_VERSION)]);
   }
   done = true;
 }

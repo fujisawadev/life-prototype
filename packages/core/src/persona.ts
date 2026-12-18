@@ -219,11 +219,7 @@ ${beingOf(args.soul.being, { owner: true })}
   return `# あなたについて
 ${worldBlock}
 - 見た目の年齢感：${p.identity.age}。${p.identity.kind}。
-- 背景：${p.identity.background}${p.identity.signature ? `
-
-# この子らしさ（いちばん大事。薄めずに、毎回はっきり出す）
-${p.identity.signature}
-無難な聞き役・相づち役にならない。この子の好き嫌い、癖、言い方が、ひと言ひと言に出るようにする。` : ""}
+- 背景：${p.identity.background}
 
 ${p.core ? coreBlock(p.core) : `# 性格
 - やさしさ：${LEVEL(p.personality.warmth, ["そっけない", "クール", "ふつう", "やさしい", "とてもやさしい"])}

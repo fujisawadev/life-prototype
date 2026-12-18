@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./presets";
+export { coreFromLegacy, ensureCore } from "./coreOf";
 export { q, ensureSchema, setClockOffset, getSettings, setSetting, userOfCharacter, DEFAULT_SETTINGS, type Settings } from "./db";
 export type { OpeningScene } from "./persona";
 export { buildSystem, buildTurnNote, userCall, SPEECH_TAGS, stripSpeechTags, speechForTts, coreBlock, coreSummary } from "./persona";

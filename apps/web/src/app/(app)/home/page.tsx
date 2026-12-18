@@ -14,22 +14,70 @@ type LifeLite = {
   events: Array<{ id: number; world_time: string; kind: string; text: string }>;
 };
 
-/** その子が「やったこと」として見せる記録の種類 */
 /**
  * 「今日やったこと」に出す種類。ここは、その子の語りではなく、仕組みの側から見た事実（何をして、どうなったか）を出す場所。
  * その子の言葉（log の action・考えたこと・感じたこと）は出さない。その子の目線は、日記の役目。
  */
 const DID = ["thing", "world", "search", "note", "rest", "talk_out", "request_done", "talk", "move", "met", "give"];
-/** 仕組みの目線の1行にする */
-const didText = (e: { kind: string; text: string }) => {
-  if (e.kind === "rest") return "何もせず、ゆっくり過ごした";
-  if (e.kind === "thing") {
-    // 町では、前に場所や持ち主が付く（「ゲンの家で、ゲンの「…」で「…」をした結果：…」）
-    const m = e.text.match(/^(.*?)「(.+?)」で「(.+?)」をした結果：(.+?)(?:（進み具合|。|$)/);
-    if (m) return `${m[1]}${m[2]}で「${m[3]}」。${m[4]}`;
-  }
-  return e.text;
+
+type Ev = { id: number; world_time: string; kind: string; text: string };
+/** 1行：見出し（何をしたか）と、灰色の補足（結果・言った言葉など） */
+type Item = { id: number; at: string; until?: string; title: string; sub: string[]; count: number };
+
+const clean = (t: string) => t.replace(/town ?の/g, "").replace(/\s+/g, " ").trim();
+const firstSentence = (t: string) => {
+  const i = t.indexOf("。");
+  return i < 0 ? [t, ""] : [t.slice(0, i), t.slice(i + 1).trim()];
 };
+
+/** 記録1件を、見出しと補足に分ける */
+function toItem(e: Ev): Omit<Item, "count"> {
+  const base = { id: e.id, at: e.world_time };
+  const text = clean(e.text);
+  if (e.kind === "rest") return { ...base, title: "ゆっくり過ごした", sub: [] };
+  if (e.kind === "thing") {
+    // 「（場所で、）物」で「すること」をした結果：…（進み具合…）
+    const m = text.match(/^(.*?)「(.+?)」で「(.+?)」をした結果：(.+?)(?:（進み具合|。これは|$)/);
+    if (m) return { ...base, title: `${m[1]}${m[2]}で「${m[3]}」`, sub: [m[4].replace(/。$/, "")] };
+  }
+  if (e.kind === "world") {
+    // 町で、ほかの子がしていたのを見た
+    const m = text.match(/^(.+?)が、(.*?)「(.+?)」で「(.+?)」をした結果：(.+)$/);
+    if (m) return { ...base, title: `${m[1]}が、${m[3]}で「${m[4]}」をしているのを見た`, sub: [m[5].replace(/。$/, "")] };
+  }
+  if (e.kind === "talk_out") return { ...base, title: "あなたに話しかけた", sub: [text] };
+  if (e.kind === "talk") return { ...base, title: "あなたと話した", sub: [text.replace(/^\d+\/\d+[^、]*、/, "")] };
+  if (e.kind === "met") {
+    const [head, rest] = firstSentence(text);
+    return { ...base, title: head, sub: rest ? [rest] : [] };
+  }
+  return { ...base, title: text, sub: [] };
+}
+
+/** 同じことが続くところは1行にまとめ、回数と時間の幅を持たせる */
+function groupItems(events: Ev[]): Item[] {
+  const out: Item[] = [];
+  for (const e of events) {
+    const it = toItem(e);
+    const last = out[out.length - 1];
+    if (last && last.title === it.title) {
+      last.count++;
+      last.until = it.at;
+      last.sub.push(...it.sub);
+    } else out.push({ ...it, count: 1 });
+  }
+  return out;
+}
+
+const hourOf = (iso: string) => new Date(iso).getHours();
+/** 1日を、時間帯に分ける */
+const SLOTS: Array<{ label: string; from: number; to: number }> = [
+  { label: "深夜", from: 0, to: 5 },
+  { label: "朝", from: 5, to: 11 },
+  { label: "昼", from: 11, to: 17 },
+  { label: "夕方", from: 17, to: 20 },
+  { label: "夜", from: 20, to: 24 },
+];
 
 /** 気分の色：気分のよさ（valence）と高ぶり（arousal）から、点の色を決める */
 function moodColor(mind?: Inner["mind"], energy?: number): string {
@@ -66,12 +114,12 @@ export default function Home() {
   const online = devices.some((d) => d.online);
   const inner = life?.state.inner;
   const energy = inner?.body?.energy;
-  // 同じ内容が続くところは、いちばん古い1行にまとめる（休んでいた時間が、何行も並ばないように）
-  const today = (life?.events ?? [])
-    .filter((e) => DID.includes(e.kind) && isToday(e.world_time))
-    .map((e) => ({ ...e, text: didText(e) }))
-    .filter((e, i, a) => a[i + 1]?.text !== e.text)
-    .slice(0, 8);
+  // 今日の記録を、古い順に、時間帯ごとに並べる。同じことが続くところは1行にまとめる
+  const todayEvents = (life?.events ?? []).filter((e) => DID.includes(e.kind) && isToday(e.world_time)).reverse();
+  const today = SLOTS.map((slot) => ({
+    label: slot.label,
+    items: groupItems(todayEvents.filter((e) => hourOf(e.world_time) >= slot.from && hourOf(e.world_time) < slot.to)),
+  })).filter((g) => g.items.length > 0);
   const doing = life?.state.doing?.what ?? active.state.doing?.what;
 
   return (
@@ -162,15 +210,30 @@ export default function Home() {
 
       </div>
       {today.length > 0 ? (
-        <div className="relative mx-4 mt-2">
-          <div aria-hidden className="absolute bottom-3 left-[55px] top-3 w-px bg-line" />
-          {today.map((e, i) => (
-            <div key={e.id} className="flex items-center py-2">
-              <span className="w-11 shrink-0 font-mont text-[13px] text-note tabular-nums">{hhmm(e.world_time)}</span>
-              <span className="relative flex w-6 shrink-0 justify-center">
-                <span className={`h-[7px] w-[7px] rounded-full ${i === 0 ? "bg-ink" : "border-[1.5px] border-accent2 bg-white"}`} />
-              </span>
-              <span className="flex-1 text-[15px] leading-6 text-ink">{e.text}</span>
+        <div className="mx-4 mt-1">
+          {today.map((g) => (
+            <div key={g.label} className="mt-3">
+              <p className="text-[13px] font-semibold text-sub">{g.label}</p>
+              <div className="relative mt-1">
+                <div aria-hidden className="absolute bottom-3 left-[55px] top-3 w-px bg-line" />
+                {g.items.map((it) => (
+                  <div key={it.id} className="flex items-start py-1.5">
+                    <span className="w-11 shrink-0 pt-[1px] font-mont text-[13px] leading-6 text-note tabular-nums">{hhmm(it.at)}</span>
+                    <span className="relative flex w-6 shrink-0 justify-center pt-[9px]">
+                      <span className="h-[7px] w-[7px] rounded-full border-[1.5px] border-accent2 bg-white" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[15px] leading-6 text-ink">
+                        {it.title}
+                        {it.count > 1 && <span className="ml-1.5 text-[13px] text-note">×{it.count}{it.until ? `（〜${hhmm(it.until)}）` : ""}</span>}
+                      </span>
+                      {it.sub.length > 0 && (
+                        <span className="block truncate text-[13px] leading-5 text-note">{it.count > 1 && it.title !== "あなたに話しかけた" ? it.sub.join("・") : it.sub[it.sub.length - 1]}</span>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           ))}
         </div>

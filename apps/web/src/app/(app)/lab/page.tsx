@@ -179,7 +179,7 @@ export default function Lab() {
     <div className="pb-28">
       <TopBar title="キャラの実験台" back="/me" />
       <p className="mx-4 text-[13px] leading-[1.6] text-sub">
-        {active.name}の声・声の出方・話し方を変えて、その場で聴き比べます。「この子に反映」を押すまで、保存されません。
+        {active.name}の声・声の出方・話し方を変えて、その場で聴き比べます。「この子に反映」を押すまで、保存されません。性格の芯（軸・型・こだわり）は、キャラの設定の「性格」と同じもので、どちらで変えても同じです。
       </p>
 
       <Section title="1. 声" sub="だれの声か。一覧から選ぶか、下で作ります。">

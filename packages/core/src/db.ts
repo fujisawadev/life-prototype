@@ -1,6 +1,7 @@
 import pg from "pg";
 import { PRESETS } from "./presets";
 import { WORLDS } from "./worlds";
+import { coreFromLegacy } from "./coreOf";
 
 let pool: pg.Pool | undefined;
 let ready: Promise<void> | undefined;
@@ -251,6 +252,11 @@ async function init(): Promise<void> {
   await p.query(
     `update characters set owner_id = 1 where owner_id is null and exists (select 1 from sessions s where s.character_id = characters.id)`,
   );
+  // 性格は芯だけで決める（2026-12-18）。芯のない子に、旧つまみから芯を持たせる（何度実行しても同じ）
+  const noCore = await p.query(`select id, profile from characters where profile->'core' is null`);
+  for (const r of noCore.rows) {
+    await p.query(`update characters set profile = jsonb_set(profile, '{core}', $2::jsonb) where id = $1 and profile->'core' is null`, [r.id, JSON.stringify(coreFromLegacy(r.profile))]);
+  }
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     await p.query(`insert into settings (key, value) values ($1, $2) on conflict do nothing`, [
       key,

@@ -1,10 +1,12 @@
-import { q, type Profile } from "@cp/core";
+import { ensureCore, q, type Profile } from "@cp/core";
 import { randomUUID } from "node:crypto";
 import { requireOwnCharacter, withUser } from "@/lib/auth";
 
 /** キャラを作る／更新する。作ったキャラを「いま話す相手」にする。 */
 export const POST = withUser(async (userId, req: Request) => {
   const body = (await req.json()) as { id?: string; preset?: string; profile: Profile; activate?: boolean };
+  // 性格は芯だけで決める。芯のない子には、旧つまみから芯を持たせる
+  body.profile = ensureCore(body.profile);
   if (body.id) {
     await requireOwnCharacter(userId, body.id);
     await q(`update characters set name = $2, profile = $3, updated_at = now() where id = $1`, [
