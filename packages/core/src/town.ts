@@ -9,6 +9,7 @@ import { addConcern, describeConcerns, openConcerns } from "./concerns";
 import { describeViews, loadOther, updateViews, type OtherRef } from "./others";
 import { beingOf, describeRoom, PLACE_ROOM, roomOn, TOWN, useThing, type Thing } from "./room";
 import { tally } from "./usage";
+import { ensureTownSeed, SEED_RESIDENTS } from "./townSeed";
 
 /**
  * 町：場所と、住人どうしの会話（2026-12-15。試験中。SOTTO_TOWN=on のときだけ動く）。
@@ -48,14 +49,24 @@ const stay = (since: string | null) => {
   return m < 50 ? "さっき" : m < 20 * 60 ? `${Math.round(m / 60)}時間前` : `${Math.round(m / 1440) || 1}日前`;
 };
 
+/**
+ * 町に住んでいる子だけを選ぶ条件（characters を c として）。
+ * ログインできる持ち主の子と、持ち主のいない最初の住人（townSeed）だけ。
+ * 見本の子や、誰もログインしていない子は、町にいないものとする（どのサーバーでも同じ住人になるように）
+ */
+export const LIVES_IN_TOWN = `((c.owner_id is null and c.id = any('{${SEED_RESIDENTS.map((r) => r.id).join(",")}}'::text[]))
+  or exists (select 1 from app_user u where u.id = c.owner_id and u.login is not null))`;
+
 export async function ensurePlaces(worldId: string): Promise<void> {
+  // 最初の住人と物（いなければ作る）。どのサーバーでも同じ町から始める
+  await ensureTownSeed(worldId);
   await q(`insert into places (id, world_id, name, about) values ($1, $2, $3, $4) on conflict do nothing`, [
     SQUARE,
     worldId,
     `${TOWN} の広場`,
     "ベンチと、大きな木が1本ある。住人が通りかかる",
   ]);
-  const rows = await q<{ id: string; name: string }>(`select id, name from characters where world_id = $1`, [worldId]);
+  const rows = await q<{ id: string; name: string }>(`select id, name from characters c where world_id = $1 and ${LIVES_IN_TOWN}`, [worldId]);
   for (const r of rows) {
     await q(`insert into places (id, world_id, name, about, home_of) values ($1, $2, $3, '', $4) on conflict do nothing`, [homeId(r.id), worldId, `${r.name}の家`, r.id]);
   }
@@ -64,7 +75,7 @@ export async function ensurePlaces(worldId: string): Promise<void> {
 async function residents(worldId: string): Promise<Resident[]> {
   return q<Resident>(
     `select id, name, profile, coalesce(state->>'place', 'home:' || id) as place, state->>'placeSince' as since, state->'doing'->>'what' as doing, owner_id is not null as has_owner
-     from characters where world_id = $1 order by id`,
+     from characters c where world_id = $1 and ${LIVES_IN_TOWN} order by id`,
     [worldId],
   );
 }

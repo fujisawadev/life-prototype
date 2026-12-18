@@ -8,7 +8,7 @@ import { DEFAULT_SOUL, SOULS, type Soul, type World } from "./worlds";
 import { coreBlock, userCall } from "./persona";
 import { describeViews, loadOther, ownerRef } from "./others";
 import { beingOf, describeRoom, listThings, PLACE_ROOM, roomOn, setThingState, useThing, worldEvent } from "./room";
-import { converse, describeTown, ensurePlaces, giveThing, homeId, moveTo, placeOf, townOn, useThingHere } from "./town";
+import { converse, describeTown, ensurePlaces, giveThing, homeId, LIVES_IN_TOWN, moveTo, placeOf, townOn, useThingHere } from "./town";
 import { tally } from "./usage";
 
 /**
@@ -782,7 +782,7 @@ export async function heartbeatWorld(worldId: string, opts: { force?: boolean } 
   if (townOn() && rows.length) {
     // 町では、持ち主のいない住人も、同じように起きる。順番は毎回まぜる（いつも同じ子が先に動かないように）
     await ensurePlaces(worldId);
-    rows.push(...(await q<{ id: string }>(`select id from characters where world_id = $1 and owner_id is null`, [worldId])));
+    rows.push(...(await q<{ id: string }>(`select c.id from characters c where c.world_id = $1 and c.owner_id is null and ${LIVES_IN_TOWN}`, [worldId])));
     rows.sort(() => Math.random() - 0.5);
   }
   let n = 0;
