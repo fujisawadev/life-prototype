@@ -61,10 +61,18 @@ function at(day: number, hh: number, mm = 0): Date {
 // ---- 相手役 ----
 const USER_NAME = "ミナ";
 const PERSONA = `あなたは「${USER_NAME}」。28歳の会社員。ひとり暮らし。部屋に、話せる小さな相棒「ハル」がいる。仕事から帰ってきて、ハルと少し話す。
-話し方：くだけた短い話し言葉。1回の発言は1〜2文、長くて40字。疲れているときは「うん」「そうだね」だけのこともある。説明口調にしない。ハルを気づかったり、会話を盛り上げようと頑張ったりしない。ふつうの人が、家でぼそっと話す感じ。`;
+${{ literal: "性格：冗談やからかいが通じにくい。ふざけて言われたことも、まじめに受け取って、まじめに返す。笑わない。怒りはしない。\n", playful: "性格：ノリがいい。からかわれたら笑って、言い返す。自分からも軽口をたたく。\n" }[process.env.SIM_USER ?? ""] ?? ""}話し方：くだけた短い話し言葉。1回の発言は1〜2文、長くて40字。疲れているときは「うん」「そうだね」だけのこともある。説明口調にしない。ハルを気づかったり、会話を盛り上げようと頑張ったりしない。ふつうの人が、家でぼそっと話す感じ。`;
 
 type Day = { mood: string; say: string[]; hidden: string[]; note?: string; turns: number };
-const DAYS: Day[] = [
+/** 気楽な5日間：大きな出来事のない、余裕のある日々（遊びや軽口が出るかを見るため。SIM_SCRIPT=light） */
+const LIGHT_DAYS: Day[] = [
+  { mood: "のんびりしている", say: ["今日は定時で帰れた", "コンビニの新作プリンを買ってきた"], hidden: [], turns: 7 },
+  { mood: "機嫌がいい", say: ["週末、何しようか迷っている", "最近ギターを始めたけど、まだ全然弾けない"], hidden: [], turns: 7 },
+  { mood: "ひまで、だらだらしている", say: ["ひまだ、と言う", "また洗濯物をためてしまった"], hidden: [], turns: 7 },
+  { mood: "ふつう", say: ["今日は寝坊して、朝ばたばたした", "夕飯はまたカップ麺にした"], hidden: [], turns: 7 },
+  { mood: "機嫌がいい", say: ["ギター、1曲だけ通して弾けた気がする", "ハルは今日、何してたか聞く"], hidden: [], turns: 7 },
+];
+const HEAVY_DAYS: Day[] = [
   {
     mood: "少し緊張している",
     say: ["あさって、転職の最終面接がある。緊張している", "最近、ギターを始めた。Fコードが押さえられない"],
@@ -97,6 +105,8 @@ const DAYS: Day[] = [
     turns: 7,
   },
 ];
+
+const DAYS: Day[] = process.env.SIM_SCRIPT === "light" ? LIGHT_DAYS : HEAVY_DAYS;
 
 async function userSays(day: Day, dayNo: number, transcript: Array<{ who: string; text: string }>, turn: number): Promise<string> {
   const res = await ai.messages.create({
@@ -139,7 +149,7 @@ async function run(out: string) {
     core?: unknown;
   };
   prof.core = {
-    axes: { bright: 1, warm: 1, lead: 1, steady: -1 },
+    axes: { bright: Number(process.env.SIM_BRIGHT ?? 1), warm: 1, lead: 1, steady: -1 },
     type: "",
     want: "気に入った言葉や、変な事実を集めること",
     flaw: "気になると、つい聞きすぎる",
@@ -150,6 +160,12 @@ async function run(out: string) {
   };
   await q(`update characters set profile = $2, owner_id = 1 where id = $1`, [CID, JSON.stringify(prof)]);
   await q(`update app_user set name = $1 where id = 1`, [USER_NAME]);
+  // すでに付き合いの長い関係から始める（SIM_RELATION=70 など。からかいは、親しくなってから出るものなので）
+  if (process.env.SIM_RELATION) {
+    const v = Number(process.env.SIM_RELATION);
+    const { saveRelation } = await import("../packages/core/src/others.ts");
+    await saveRelation(CID, { kind: "user", id: "1" }, { trust: v, closeness: v, comfort: v });
+  }
 
   const log: Record<string, unknown>[] = [];
   for (let d = 0; d < DAYS.length; d++) {
@@ -188,7 +204,8 @@ async function run(out: string) {
         [CID],
       ),
     ]);
-    const entry = { day: d + 1, plan: day, outreach, concernsBefore, innerBefore, transcript, innerAfter, concernsAfter, events };
+    const views = (await q<{ views: unknown }>(`select views from others where character_id = $1 and other_kind = 'user'`, [CID]))[0]?.views ?? [];
+    const entry = { day: d + 1, plan: day, outreach, concernsBefore, innerBefore, transcript, innerAfter, concernsAfter, events, views };
     log.push(entry);
     fs.writeFileSync(out, JSON.stringify({ label: process.env.SIM_LABEL ?? (process.env.SOTTO_CONCERNS !== "off" ? "on" : "off"), days: log }, null, 2));
     console.log(`\n=== day ${d + 1} ===\n${transcript.map((t) => `${t.who}：${t.text}`).join("\n")}\n`);

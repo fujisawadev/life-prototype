@@ -2,10 +2,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { q } from "./db";
+import { beingOf } from "./room";
 import type { Profile } from "./types";
 import type { Soul } from "./worlds";
 import { coreBlock } from "./persona";
 import { describeNeeds, needsOf } from "./concerns";
+import { loadOther, ownerRef, saveRelation, type OtherRef } from "./others";
 
 /**
  * キャラの内側の状態と、それを自動で動かす仕組み。
@@ -92,12 +94,13 @@ const DEFAULT_TEMPERAMENT = temperamentOf();
 
 const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, Math.round(v)));
 const jstHour = (t: number) => new Date(t + 9 * 3600 * 1000).getUTCHours();
-const asleepAt = (t: number) => {
+export const asleepAt = (t: number) => {
   const h = jstHour(t);
   return h >= 23 || h < 7;
 };
 
-export type Acts = { searches?: number; notes?: number; actions?: number; talkTurns?: number; rested?: boolean };
+/** away：この間、自分の部屋にいなかった（眠れるのは自分の部屋だけ。よそにいる夜は、起きているのと同じで、元気は戻らない） */
+export type Acts = { searches?: number; notes?: number; actions?: number; talkTurns?: number; rested?: boolean; away?: boolean };
 
 /**
  * 体に近い層：時間と行動で状態を動かす（規則）。
@@ -111,7 +114,7 @@ export function tickBody(inner: Inner, to: Date, acts: Acts = {}, temp: Temperam
   let t = from;
   for (; t + step <= end; t += step) {
     const h = step / 3600000;
-    if (asleepAt(t)) {
+    if (asleepAt(t) && !acts.away) {
       next.body.energy += 12 * h;
       next.body.social += 0.5 * h;
       next.mind.arousal += (15 - next.mind.arousal) * 0.25 * h;
@@ -165,10 +168,13 @@ const STAGE_NOW = [
   "かけがえのない相棒。言わなくても通じる前提で話す。遠慮はまったくない。相手のことを、よく知っている。",
 ];
 
-/** 行動の LLM・会話の LLM に渡す説明 */
+/**
+ * 行動の LLM・会話の LLM に渡す説明。
+ * 数字は渡さず、言葉だけにする（2026-12-15。数字を渡すと、その子が「元気はまだ39」と口にした。人は自分の状態を、目盛りではなく体感で知る）
+ */
 export function describeInner(inner: Inner): string {
   const now = [energyNow(inner.body.energy), moodNow(inner.mind.valence, inner.mind.arousal), socialNow(inner.body.social)].filter(Boolean).join(" ");
-  return `元気：${lv(inner.body.energy)}（${inner.body.energy}）／知りたい気持ち：${lv(inner.body.curiosity)}（${inner.body.curiosity}）／人恋しさ：${lv(inner.body.social)}（${inner.body.social}）
+  return `元気：${lv(inner.body.energy)}／知りたい気持ち：${lv(inner.body.curiosity)}／人恋しさ：${lv(inner.body.social)}
 気分：${inner.mind.label}（${inner.mind.why}）。気分のよさ ${vl(inner.mind.valence)}、高ぶり ${lv(inner.mind.arousal)}${now ? `\nいまの振る舞い：${now}` : ""}`;
 }
 
@@ -184,7 +190,7 @@ export function stageOf(inner: Inner): number {
 export function describeRelation(inner: Inner, reasons: string[] = []): string {
   const r = inner.relation;
   const why = reasons.length ? `\nこの関係になった理由（最近の出来事。古い順）：\n${reasons.map((x) => `- ${x}`).join("\n")}` : "";
-  return `相手への信頼 ${lv(r.trust)}（${r.trust}）、親しみ ${lv(r.closeness)}（${r.closeness}）、そばにいる安心 ${lv(r.comfort)}（${r.comfort}）。関係の段階：${STAGE_LABELS[stageOf(inner)]}。${STAGE_NOW[stageOf(inner)]}${why}`;
+  return `相手への信頼 ${lv(r.trust)}、親しみ ${lv(r.closeness)}、そばにいる安心 ${lv(r.comfort)}。関係の段階：${STAGE_LABELS[stageOf(inner)]}。${STAGE_NOW[stageOf(inner)]}${why}`;
 }
 
 /**
@@ -242,6 +248,8 @@ export async function appraise(args: {
   inner: Inner;
   happened: string;
   withUser: boolean;
+  /** 持ち主がいるか（既定は、いる） */
+  owner?: boolean;
 }): Promise<{ inner: Inner; label: string; why: string; relationWhy: string; relationDelta: { trust: number; closeness: number; comfort: number } } | undefined> {
   const { profile: p, inner } = args;
   const prompt = `あなたは「${args.name}」の心の中で、出来事への気持ちの動きを決める係です。セリフは書きません。
@@ -249,7 +257,7 @@ export async function appraise(args: {
 # ${args.name}
 - ${p.identity.age}。${p.identity.kind}。${p.identity.background}
 ${p.core ? coreBlock({ ...p.core, lines: [] }) : `- 性格：${p.personality.notes}（やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5）`}
-- 存在：${args.soul.being}
+- 存在：${beingOf(args.soul.being, { owner: args.owner ?? true })}
 - 欲求（強さがこの子の個性）：
 ${describeNeeds(p)}
 - 関心：${args.soul.drives.join("／")}
@@ -297,12 +305,21 @@ ${args.withUser ? "- 関係（信頼・親しみ・安心）は、この会話�
 
 // ---- 保存 ----
 
-export async function loadInner(characterId: string): Promise<Inner> {
+/**
+ * 内側の状態を読む。relation は「いま向き合っている相手」との関係（相手ごとに others に持つ）。
+ * 相手を指定しなければ、持ち主との関係を入れる。持ち主のいない子は、はじめの値のまま。
+ */
+export async function loadInner(characterId: string, other?: OtherRef): Promise<Inner> {
   const rows = await q<{ snapshot: Inner | null }>(`select state->'inner' as snapshot from characters where id = $1`, [characterId]);
-  return rows[0]?.snapshot ?? DEFAULT_INNER();
+  const inner = rows[0]?.snapshot ?? DEFAULT_INNER();
+  const who = other ?? (await ownerRef(characterId));
+  if (who) inner.relation = (await loadOther(characterId, who)).relation;
+  return inner;
 }
 
-export async function saveInner(characterId: string, inner: Inner, cause: string): Promise<void> {
+export async function saveInner(characterId: string, inner: Inner, cause: string, other?: OtherRef): Promise<void> {
+  const who = other ?? (await ownerRef(characterId));
+  if (who) await saveRelation(characterId, who, inner.relation);
   await q(
     `update characters set state = state || jsonb_build_object('inner', $2::jsonb, 'stage', $3::int, 'mood', $4::jsonb), updated_at = now() where id = $1`,
     [characterId, JSON.stringify(inner), stageOf(inner), JSON.stringify({ label: inner.mind.label, why: inner.mind.why })],

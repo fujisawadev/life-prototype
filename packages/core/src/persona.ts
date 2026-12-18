@@ -1,9 +1,10 @@
 import type { CharacterState, Profile } from "./types";
 import type { Settings } from "./db";
 import { ROLE_LABELS } from "./presets";
-import { jst, LIFE_KIND_LABEL, type LifeEvent, type Note } from "./life";
+import { describeLife, jst, type LifeEvent, type Note } from "./life";
 import type { Soul, World } from "./worlds";
 import { describeConcerns, describeNeeds, type Concern } from "./concerns";
+import { beingOf, PLACE_ROOM } from "./room";
 
 const LEVEL = (n: number, words: [string, string, string, string, string]) =>
   words[Math.min(5, Math.max(1, Math.round(n))) - 1];
@@ -142,7 +143,7 @@ const FICTION = {
   none: "- あなた自身のことも、記録・ノート・自分について言ったことにある範囲で話す。世間のことで知らないことは、知らないと言う。",
   world:
     "- 世間のこと（食べもの、流行、季節のもの、音楽、映画、場所など）は、知っていることを自由に話してよい。好き嫌いも、「食べてみたい」「行ってみたい」も言ってよい。ただし、あなたが実際にそれを体験したとは言わない。",
-  self: "- 世間のことは、知っていることを自由に話してよい。あなた自身の体験・思い出・好みも、その場で自然に語ってよい（「前に食べたことある」「あれ好きなんだよね」）。体がないことにこだわらず、あなたの世界の中のこととして話す。一度言ったことは、あなたの事実になるので、あとで矛盾させない。",
+  self: "- 世間のことは、知っていることを自由に話してよい。あなた自身の体験・思い出・好みも、その場で自然に語ってよい（「前に食べたことある」「あれ好きなんだよね」）。あなたの世界の中のこととして話す。一度言ったことは、あなたの事実になるので、あとで矛盾させない。",
 } as const;
 
 /** 聞きながら話す音声モデル（GPT-Live）用の、やりとりの規則 */
@@ -206,15 +207,13 @@ export function buildSystem(args: {
   const tagRule = `- 声の演技：気持ちが動いたところだけ、文の頭に英語の演技タグを1つ（多くて2つ）付けてよい。使えるのは ${SPEECH_TAGS.map((t) => `[${t}]`).join(" ")} だけ。例：「[laughs] なにそれ、おもしろすぎる。」「[whispering] ねえ、ないしょの話してもいい？」。ふつうの返事には付けない。付けるのは、3〜4回の返事に1回くらいまで。続けて付けない。角括弧は半角で書く。タグは声の演技になり、相手には文字として見えない。`;
   const worldBlock = args.soul
     ? `あなたは「${p.identity.name}」。声だけで会話します。
-${args.soul.being}${args.room ? "\nただし、あなたには、本体の向こう側に、自分の小さな部屋がある。部屋には物があり、あなたはそれを手に取って使える。" : ""}
+${beingOf(args.soul.being, { owner: true })}
 相手（${call}）とは、本体を通して話します。あなたは相手と話すのが好きですが、あなたの毎日は相手がいなくても続いています。
 - あなたの関心：${args.soul.drives.join("／")}`
     : `あなたは「${p.identity.name}」。声だけで会話します。`;
   const noteBlock = (args.notes ?? []).filter((n) => n.kind !== "to_tell").slice(0, 12).map((n) => `- [${n.kind}] ${n.title}：${n.body.slice(0, 160)}`).join("\n") || "- まだない";
   const tellBlock = (args.notes ?? []).filter((n) => n.kind === "to_tell").map((n) => `- (${n.id}) ${n.title}`).join("\n") || "- いまはない";
-  const lifeBlock = args.life?.length
-    ? args.life.map((e) => `- ${jst(e.world_time).label} [${LIFE_KIND_LABEL[e.kind] ?? e.kind}] ${e.text}`).join("\n")
-    : "- まだ記録がない";
+  const lifeBlock = args.life?.length ? describeLife(args.life) : "- まだ記録がない";
   const selfBlock = args.selfFacts?.length ? args.selfFacts.map((s) => `- ${s}`).join("\n") : "- まだない";
 
   return `# あなたについて
@@ -295,7 +294,7 @@ ${describeConcerns(args.concerns)}
 ` : ""}# 相手に話したいことリスト（番号つき）
 ${tellBlock}
 
-${args.room ? `# あなたの部屋にある物（本体の向こう側の、あなたの部屋。あなたが実際に持っていて、使っている物）
+${args.room ? `# ${PLACE_ROOM}にある物（本体の向こう側の町にある、あなたの部屋。あなたが実際に持っていて、使っている物）
 ${args.room}
 これは、あなたに実際に起きていること。うまくいったこと、いかなかったこと、届いた物、困っていることを、自分の話として話してよい（自慢、ぐち、相談、頼みごと、見せたい、も自然なこと）。相手の話が先。記録にないことまで作らない。
 

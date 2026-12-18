@@ -149,6 +149,18 @@ create table if not exists concerns (
   settled_at timestamptz
 );
 create index if not exists concerns_char_open on concerns (character_id, status);
+-- 相手（2026-12-15）。その子から見た「ほかの誰か」。持ち主（user）も、町の住人（character）も同じ形。関係の数字と、見立てを、相手ごとに持つ
+create table if not exists others (
+  id serial primary key,
+  character_id text references characters(id),
+  other_kind text not null,
+  other_id text not null,
+  relation jsonb not null,
+  views jsonb not null default '[]',
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  unique (character_id, other_kind, other_id)
+);
 -- その子の部屋にある物（2026-12-14）。物が「できること」を出し、やりかけは state と progress に残る
 create table if not exists things (
   id serial primary key,
@@ -164,6 +176,28 @@ create table if not exists things (
   created_at timestamptz default now(),
   updated_at timestamptz default now()
 );
+-- 町（2026-12-15。試験中。SOTTO_TOWN=on のときだけ使う）。場所と、住人どうしの会話の記録
+create table if not exists places (
+  id text primary key,
+  world_id text,
+  name text not null,
+  about text not null default '',
+  home_of text references characters(id)
+);
+create table if not exists encounters (
+  id serial primary key,
+  place_id text,
+  a text references characters(id),
+  b text references characters(id),
+  turns jsonb not null default '[]',
+  created_at timestamptz default now()
+);
+-- 場所に置かれた物（誰の物でもない。character_id は null）
+alter table things add column if not exists place_id text;
+alter table things add column if not exists done_at timestamptz;
+alter table things add column if not exists measures jsonb;
+alter table others add column if not exists facts jsonb not null default '[]';
+alter table others add column if not exists talks jsonb not null default '[]';
 `;
 
 export const DEFAULT_SETTINGS: Settings = {

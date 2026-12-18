@@ -36,7 +36,7 @@ export default function Life() {
       <div className="space-y-9 px-4 pt-2">
         <section>
           <H>日記</H>
-          {diary?.length === 0 && <p className="px-1 text-sm text-note">まだ日記はありません。話した日の終わりに、{active.name}が自分の言葉で書きます。</p>}
+          {diary?.length === 0 && <p className="px-1 text-sm text-note">まだ日記はありません。1日の終わりに、{active.name}が自分の言葉で書きます。</p>}
           <div className="space-y-3">
             {shown?.map((d) => (
               <article key={d.id} className="card">

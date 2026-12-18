@@ -17,17 +17,22 @@ export const concernsOn = () => process.env.SOTTO_CONCERNS !== "off";
 
 // ---- 欲求 ----
 
-export type NeedKey = "connect" | "know" | "grow" | "own";
+export type NeedKey = "connect" | "care" | "play" | "know" | "grow" | "own";
+export const NEED_KEYS = ["connect", "care", "play", "know", "grow", "own"] as const;
 export type Needs = Record<NeedKey, number>;
 
 export const NEED_LABEL: Record<NeedKey, string> = {
   connect: "つながりたい",
+  care: "世話したい",
+  play: "遊びたい",
   know: "知りたい",
   grow: "うまくなりたい",
   own: "自分で決めたい",
 };
 const NEED_TEXT: Record<NeedKey, string> = {
-  connect: "誰かとつながっていたい。気にかけ、気にかけられたい",
+  connect: "誰かとつながっていたい。一緒にいたい、気にかけられたい",
+  care: "誰かの役に立ちたい。気にかけたい、世話を焼きたい",
+  play: "遊びたい。ふざけたい、面白がりたい、相手とじゃれ合いたい（余裕があるときに出てくる。余裕がないときは引っこむ）",
   know: "知らないことを知りたい。新しいものに触れたい",
   grow: "何かを、前よりうまくできるようになりたい。やりかけを進めたい",
   own: "自分のことは、自分で決めたい。言いなりになりたくない",
@@ -35,6 +40,10 @@ const NEED_TEXT: Record<NeedKey, string> = {
 
 /**
  * 欲求の強さ（0.5〜1.5。1 がふつう）。
+ * 2026-12-15：「世話したい」を「つながりたい」から分け、「遊びたい」を足した（調査 F：世話と遊びは、多くの体系で、つながりとは別の動機として出てくる。
+ *   遊びは、安心して余裕のあるときに起こる）。強さの式は設計上の仮定で、研究の数字ではない。
+ * - 世話したい：温かい⇔冷たい から
+ * - 遊びたい：明るい⇔暗い から
  * - つながりたい：明るさと温かさの両方から（性格の研究で、人なつこさは、外向性の「楽しさ」と協調性の「思いやり」のあいだに位置する。DeYoung ら 2013）
  * - 自分で決めたい：引っぱる⇔合わせる から
  * - 知りたい・うまくなりたい：いまの4軸には対応する軸がないので、ふつう（1）にしておく
@@ -44,6 +53,8 @@ export function needsOf(profile?: Profile): Needs {
   const c = (v: number | undefined) => Math.max(-3, Math.min(3, Math.round(v ?? 0)));
   return {
     connect: 1 + 0.08 * (c(a?.bright) + c(a?.warm)),
+    care: 1 + 0.15 * c(a?.warm),
+    play: 1 + 0.12 * c(a?.bright),
     know: 1,
     grow: 1,
     own: 1 + 0.15 * c(a?.lead),

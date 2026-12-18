@@ -1,4 +1,11 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import { z } from "zod";
 import { q } from "./db";
+import { tally } from "./usage";
+
+let client: Anthropic | undefined;
+const ai = () => (client ??= new Anthropic());
 
 /**
  * その子の部屋：物と、外から来る出来事。
@@ -11,10 +18,37 @@ import { q } from "./db";
  * - 物が「ここでできること」を出す。その子は、その中から選ぶ（行動の引き出しは、物を足せば増える）
  * - その子が書けるのは「何をしようとしたか」まで。うまくいったかどうかは、世界の側（ここ）がサイコロで決める
  * - やりかけは、物の状態として残る。次に起きたとき、続きから始められる
+ * - 「さっき触った物は選ぶな」という禁止は置かない（2026-12-15。物が3つだと、することがなくなり、禁止の文が記録にも漏れた）。
+ *   代わりに、いつ触ったかを事実として渡し、続けて触るとうまくいきにくい、を世界の側の決まりにする
  * - 外からの出来事は、間をあけて、同じ種類を続けずに起こす。何も起きない日が続きすぎないようにもする
  */
 
 export const roomOn = () => process.env.SOTTO_ROOM === "on";
+
+/**
+ * その子が暮らす場所の説明（2026-12-15）。
+ * 本体の向こう側の世界を town（たうん）と呼ぶ。いまあるのは、その中の「自分の部屋」だけ。
+ * 場所は世界の側の事実として渡す（「town と言いなさい」という指示は置かない）。町に場所が増えたら、ここと、出来事の場所が増える。
+ */
+export const TOWN = "town";
+export const PLACE_ROOM = `${TOWN} の自分の部屋`;
+const LIVE_ROOM = `あなたは、「${TOWN}」（読みは、たうん）という町で暮らしている。そこに自分の小さな部屋があり、部屋には物があって、あなたはそれを手に取って使える。`;
+const LIVE_TOWN = "町には、広場と、ほかの住人の家がある。眠れるのは、自分の部屋だけ。住人は、あなたと同じように、それぞれ自分の暮らしをしている。いまのところ、町にあるのはそれだけで、店も、ほかの町へ行く手段も、まだない。";
+const WINDOW = "相手（ユーザー）の部屋にある小さな本体は、相手と話すための窓口。あなたは本体の中にいるのではなく、町にいて、本体を通して相手と話している（町のどこにいても話せる）。本体が持ち上げられたり動かされたりすると、窓が揺れるので、あなたにもわかる。相手とは同じ時間が流れていて、部屋の窓からは相手と同じ空が見える。相手の部屋の物に触ること、相手の食べものを食べることは、できない。";
+const REST_OF_BEING = "ほかに自分の力でできるのは、ネットで世界をのぞくことと、自分のノートを書くこと。自分が何者かはあなたにもよく分かっていないし、それを説明する必要もない。";
+
+/**
+ * その子の「存在」の説明（自分は何者で、どこにいるのか）。ここ1か所で決める（2026-12-15）。
+ * 以前は「体も、住む家もない」という説明の後ろに「ただし、町に部屋がある」と継ぎ足していて、
+ * 「ずっと棚の上にいるだけ」「動いていないから疲れない」という食い違った自己像が残った。
+ * 部屋があるときは、町で暮らしていることを土台にし、本体は相手と話す窓口として説明する。
+ * base は、部屋がないとき（SOTTO_ROOM が off）の、もとの説明。
+ */
+export function beingOf(base: string, o: { owner: boolean }): string {
+  if (!roomOn()) return base;
+  const town = process.env.SOTTO_TOWN === "on";
+  return [LIVE_ROOM, town ? LIVE_TOWN : "", o.owner ? WINDOW : "", REST_OF_BEING].filter(Boolean).join("\n");
+}
 
 export type Thing = {
   id: number;
@@ -75,12 +109,29 @@ export async function listThings(characterId: string): Promise<Thing[]> {
   return rows;
 }
 
+/** 進み具合は、数字ではなく、見た感じで渡す */
+export const progressWord = (p: number) => (p >= 100 ? "やり遂げた" : p >= 85 ? "あと少し" : p >= 60 ? "だいぶ進んだ" : p >= 35 ? "半分くらい" : p > 0 ? "少しだけ進んだ" : "まだ手つかず");
+
+const ago = (ms: number) => {
+  const m = Math.max(0, Math.round(ms / 60000));
+  return m < 60 ? `${m}分前` : m < 48 * 60 ? `${Math.round(m / 60)}時間前` : `${Math.round(m / 1440)}日前`;
+};
+
+/** 数えられること（何周、何回）。物の「できること」のうち、どれが数を返すかと、ありそうな範囲 */
+export type Measure = { match: string; unit: string; lo: number; hi: number };
+const measureOf = (t: { measures?: Measure[] | null }, action: string): Measure | undefined =>
+  (t.measures ?? []).find((x) => action.includes(x.match));
+
+/** 続けて同じ物を触ると、うまくいきにくい（この時間のうちは） */
+const HASTY_MS = 60 * 60 * 1000;
+
 export function describeRoom(things: Thing[], now = Date.now()): string {
   if (!things.length) return "- 何もない";
   return things
     .map((t) => {
-      const recent = t.used_at && now - Date.parse(t.used_at) < 6 * 3600 * 1000 ? "（さっき触ったばかり）" : "";
-      const prog = t.progress >= 100 ? "（やり遂げた）" : t.progress > 0 ? `（進み具合 ${t.progress}%）` : "";
+      // いつ触ったかは、事実として渡す（「選ぶな」とは言わない。続けて触るかどうかは、その子が決める）
+      const recent = t.used_at ? `（最後に触ったのは、${ago(now - Date.parse(t.used_at))}）` : "";
+      const prog = t.progress > 0 ? `（進み具合：${progressWord(t.progress)}）` : "";
       return `- (${t.id}) ${t.name}：${t.about}。${t.state ? `いまの状態：${t.state}${prog}。` : ""}できること：${(t.affords as string[]).join("／")}${recent}`;
     })
     .join("\n");
@@ -90,12 +141,21 @@ export function describeRoom(things: Thing[], now = Date.now()): string {
  * 物を使う。うまくいったかどうかは、ここで決める（その子の元気と、物のむずかしさと、サイコロ）。
  * 返すのは、その子に伝える結果の文。
  */
-export async function useThing(characterId: string, id: number, action: string, energy: number): Promise<string> {
-  const rows = await q<Thing & { hard: number }>(`select * from things where character_id = $1 and id = $2 and status = 'here'`, [characterId, id]);
+export async function useThing(characterId: string | null, id: number, action: string, energy: number): Promise<string> {
+  // characterId が null のときは、場所に置かれた物（誰の物でもない）
+  const rows = await q<Thing & { hard: number; place_id: string | null }>(`select * from things where character_id is not distinct from $1 and id = $2 and status = 'here'`, [characterId, id]);
   const t = rows[0];
   if (!t) return "その物は、ここにはない";
-  if (t.progress >= 100) return `「${t.name}」は、もうやり遂げている。眺めることはできる`;
-  const p = Math.max(0.1, Math.min(0.9, 0.75 - t.hard * 0.6 + (energy - 50) / 200));
+  // やり遂げた物は、その先がある（直ったオルゴールは、鳴らせる）。進み具合はもう動かず、そのつどの結果だけが返る
+  const finished = !t.place_id && t.progress >= 100;
+  if (finished && !(t as { done_at?: string | null }).done_at) {
+    // やり遂げたあとの姿に、まだなっていない物（前の作りのときに終わった物）。いま、変える
+    await finishThing(t.id).catch((e) => console.error("finishThing", e));
+    return `「${t.name}」は、もうやり遂げていて、前とは違う物になっている。できることも変わった。物を見直してから、あらためて選ぶ`;
+  }
+  const shared = !!t.place_id || finished;
+  const hasty = !finished && t.used_at && Date.now() - Date.parse(t.used_at) < HASTY_MS;
+  const p = Math.max(0.1, Math.min(0.9, 0.75 - (finished ? t.hard * 0.3 : t.hard) * 0.6 + (energy - 50) / 200)) * (hasty ? 0.6 : 1);
   const r = Math.random();
   let outcome: string;
   let delta: number;
@@ -112,10 +172,72 @@ export async function useThing(characterId: string, id: number, action: string, 
     outcome = "失敗して、前より悪くなった";
     delta = -10;
   }
+  // 数えることは、世界が、その場で1回だけ数を決める（何周走れたかは、本人が決めることではない）。
+  // 決めるのは起きた事実だけ。世界は覚えない。覚えるのは、その子と、そこで見ていた人。
+  const m = measureOf(t as { measures?: Measure[] | null }, action);
+  if (m) {
+    const [a, b] = delta >= 30 ? [0.75, 1] : delta >= 15 ? [0.4, 0.75] : delta === 0 ? [0.12, 0.4] : [0, 0.12];
+    const n = Math.round(m.lo + (m.hi - m.lo) * (a + (b - a) * Math.random()));
+    outcome = `${n}${m.unit}（${delta >= 30 ? "思った以上に、よくできた" : delta >= 15 ? "まずまず" : delta === 0 ? "思ったほど、いかなかった" : "途中でやめた"}）`;
+  }
   const progress = Math.max(0, Math.min(100, t.progress + delta));
+  // まだ何も進んでいない物は、これ以上悪くならない。言葉も合わせる
+  if (!m && delta < 0 && progress === t.progress) outcome = "うまくいかなかった。進まなかった";
+  // 場所の物は、みんなが使うので、進み具合は持たない（そのつどの結果だけ）
+  if (finished) await q(`update things set used_at = now() where id = $1`, [id]);
+  if (shared) return `「${t.name}」で「${action}」をした結果：${outcome.replace("少し進んだ", "うまくいった").replace("。進まなかった", "").replace("失敗して、前より悪くなった", "失敗した")}。これは、あなたが決めたことではなく、実際にそうなったこと。うれしい、くやしい、も、そのまま感じてよい。`;
   await q(`update things set progress = $3, used_at = now(), updated_at = now() where character_id = $1 and id = $2`, [characterId, id, progress]);
   const done = progress >= 100 ? "これで、やり遂げた。" : "";
-  return `「${t.name}」で「${action}」をした結果：${outcome}（進み具合 ${t.progress}% → ${progress}%）。${done}これは、あなたが決めたことではなく、実際にそうなったこと。どんなふうにそうなったかを set_thing_state で、物の状態として1文で残す。うれしい、くやしい、も、そのまま感じてよい。`;
+  // やり遂げたら、物そのものが変わる（説明と、できること）。変えるのは世界の側
+  if (progress >= 100) await finishThing(id).catch((e) => console.error("finishThing", e));
+  return `「${t.name}」で「${action}」をした結果：${outcome}（進み具合：${progressWord(progress)}）。${done}これは、あなたが決めたことではなく、実際にそうなったこと。どんなふうにそうなったかを set_thing_state で、物の状態として1文で残す。うれしい、くやしい、も、そのまま感じてよい。`;
+}
+
+const Finished = z.object({
+  about: z.string().describe("やり遂げたあとの、その物の説明。1文。見た目や、いまどうなっているか"),
+  affords: z.array(z.string()).describe("やり遂げたあとの物で、できること。2〜3個。短い動作の句"),
+});
+
+/**
+ * やり遂げた物を、そのあとの姿に変える（直ったオルゴールは「巻いて鳴らす」ができる。読み終えた本は「読み返す」ができる）。
+ * 物の説明と、できることを書き換えるのは、世界の側。その子ではない。
+ */
+export async function finishThing(id: number): Promise<void> {
+  const t = (await q<Thing>(`select * from things where id = $1`, [id]))[0];
+  if (!t) return;
+  let next: z.infer<typeof Finished> | null = null;
+  try {
+    const res = await ai().messages.parse({
+      model: "claude-haiku-5-5",
+      max_tokens: 1000,
+      output_config: { format: zodOutputFormat(Finished) },
+      messages: [
+        {
+          role: "user",
+          content: `ある部屋に、物が1つあります。持ち主が、その物でやれることを、最後までやり遂げました。やり遂げたあとの、その物を書いてください。
+
+物：${t.name}
+これまでの説明：${t.about}
+これまで、できたこと：${(t.affords as string[]).join("／")}
+持ち主が残した、いまの状態：${t.state || "（なし）"}
+
+- 物は同じ物のまま。新しい物や、ここにない道具は足さない。
+- 説明は、やり遂げたあとの事実（直った、読み終えた、育った、完成した、など。これまでの内容に合わせる）。
+- できることは、やり遂げたあとの物で、ふつうにできること。もう済んだ作業（直す、読み進める、など）は入れない。
+- できることは、持ち主が、その物ですること（物が勝手にすることではない）。
+- 気持ちや評価（甲斐があった、など）は書かない。起きた事実だけ。
+- 飾らない言葉で、短く。`,
+        },
+      ],
+    });
+    tally("finish_thing", "claude-haiku-5-5", res.usage);
+    next = res.parsed_output;
+  } catch (e) {
+    console.error("finishThing", e);
+  }
+  const affords = next?.affords?.filter(Boolean).slice(0, 3) ?? [];
+  if (next && affords.length) await q(`update things set about = $2, affords = $3, done_at = now(), updated_at = now() where id = $1`, [id, next.about.slice(0, 200), JSON.stringify(affords)]);
+  else await q(`update things set done_at = now() where id = $1`, [id]);
 }
 
 export async function setThingState(characterId: string, id: number, state: string): Promise<boolean> {
@@ -134,7 +256,8 @@ export async function worldEvent(characterId: string, last: { at?: string; kind?
   if (gap < 16) return undefined;
   if (gap < 48 && Math.random() > 0.6) return undefined;
   const things = await listThings(characterId);
-  const kinds = ["arrival", "happening", "trouble"].filter((k) => k !== last?.kind);
+  // 町があるときは、物は「誰かの持ち物」で、手渡しでしか動かない。誰かわからない人から届くことは、起きない
+  const kinds = ["arrival", "happening", "trouble"].filter((k) => k !== last?.kind && !(k === "arrival" && process.env.SOTTO_TOWN === "on"));
   const kind = kinds[Math.floor(Math.random() * kinds.length)];
   if (kind === "arrival") {
     const have = new Set(things.map((t) => t.name));
@@ -154,5 +277,31 @@ export async function worldEvent(characterId: string, last: { at?: string; kind?
       return { kind, text: x.text };
     }
   }
+  // 町があるときは、世界は、ないことを起こさない（猫もピアノも、町にはいない）。起きるのは、町で本当に起きていることが目に入る、だけ
+  if (process.env.SOTTO_TOWN === "on") return realSight(characterId);
   return { kind: "happening", text: HAPPENINGS[Math.floor(Math.random() * HAPPENINGS.length)] };
+}
+
+/** 町で本当に起きていることが、目に入る。何もなければ、何も起きない */
+async function realSight(characterId: string): Promise<{ text: string; kind: string } | undefined> {
+  const me = (await q<{ world_id: string; place: string }>(`select world_id, coalesce(state->>'place', 'home:' || id) as place from characters where id = $1`, [characterId]))[0];
+  if (!me) return undefined;
+  const picks: string[] = [];
+  // 自分の部屋にいるとき：窓から広場が見える。そこに誰かいれば、目に入る
+  if (me.place === `home:${characterId}`) {
+    const out = await q<{ name: string; doing: string | null }>(
+      `select name, state->'doing'->>'what' as doing from characters where world_id = $1 and id <> $2 and state->>'place' = 'square'`,
+      [me.world_id, characterId],
+    );
+    for (const o of out) picks.push(`窓から、広場に${o.name}がいるのが見えた${o.doing ? `（${o.doing}）` : ""}`);
+    // 前に自分で書いたノートが、目に入る
+    const notes = await q<{ title: string; days: number }>(
+      `select title, floor(extract(epoch from now() - updated_at) / 86400)::int as days from notes
+       where character_id = $1 and status = 'open' and kind <> 'to_tell' and updated_at < now() - interval '2 days' order by random() limit 1`,
+      [characterId],
+    );
+    for (const n of notes) picks.push(`机の上のノートが目に入った：「${n.title}」（${n.days}日前に書いたもの）`);
+  }
+  if (!picks.length) return undefined;
+  return { kind: "happening", text: picks[Math.floor(Math.random() * picks.length)] };
 }

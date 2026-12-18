@@ -45,3 +45,7 @@ export { synthPcm, ttsAvailable, ttsProviders, type SampleRate } from "./tts";
 export type { TtsProvider } from "./presets";
 export { openConcerns, describeConcerns, describeNeeds, needsOf, concernsOn, type Concern, type Needs } from "./concerns";
 export { roomOn, listThings, describeRoom, type Thing } from "./room";
+
+export { loadOther, ownerRef, updateViews, describeViews, saveRelation, type OtherRef, type View, type Relation } from "./others";
+export { townOn, ensurePlaces, describeTown, moveTo, converse, giveThing, placeOf, homeId, SQUARE } from "./town";
+export { usageTotals } from "./usage";
