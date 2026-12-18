@@ -32,6 +32,12 @@ export type Inner = {
     curiosity: number;
     /** 人恋しさ（ひとりの時間で上がり、誰かと関わると下がる） */
     social: number;
+    /**
+     * 物足りなさ（0〜100。2026-12-18）。欲求は性格で決まる固定の強さではなく、満ち引きする状態。
+     * 時間とともにたまり（たまる速さが性格）、満たされると引く。新鮮さの薄れたことでは、あまり満たされない。
+     * grow＝うまくなりたい、play＝遊びたい、care＝世話したい。つながりたい＝social、知りたい＝curiosity が同じ役目
+     */
+    wants?: { grow: number; play: number; care: number };
   };
   /** 心に近い層 */
   mind: {
@@ -41,6 +47,8 @@ export type Inner = {
     arousal: number;
     label: string;
     why: string;
+    /** その気持ちの理由が生まれた時刻。新しい出来事がなければ、理由は時間とともに遠くなる（2026-12-18） */
+    whyAt?: string;
   };
   /** 相手（ユーザー）との関係（0〜100）。会話の受け止めでだけ動く */
   relation: { trust: number; closeness: number; comfort: number };
@@ -76,6 +84,8 @@ export type Temperament = {
   socialRate: number;
   /** 自分から話しかけたくなる強さ（1 がふつう） */
   initiative: number;
+  /** 物足りなさがたまる速さ（起きている間、1時間あたり） */
+  wantRate: { grow: number; play: number; care: number };
 };
 export function temperamentOf(profile?: Profile): Temperament {
   const a = profile?.core?.axes;
@@ -88,6 +98,10 @@ export function temperamentOf(profile?: Profile): Temperament {
     recovery: 0.06 * (steady < 0 ? 1 - 0.5 * steady : 1), // 揺れやすい子は、戻るのも速い（すねて、すぐけろっとする）
     socialRate: 2.5 * needsOf(profile).connect,
     initiative: Math.max(0.25, 1 + 0.25 * lead),
+    wantRate: (() => {
+      const n = needsOf(profile);
+      return { grow: 3 * n.grow, play: 3 * n.play, care: 3 * n.care };
+    })(),
   };
 }
 const DEFAULT_TEMPERAMENT = temperamentOf();
@@ -100,7 +114,19 @@ export const asleepAt = (t: number) => {
 };
 
 /** away：この間、自分の部屋にいなかった（眠れるのは自分の部屋だけ。よそにいる夜は、起きているのと同じで、元気は戻らない） */
-export type Acts = { searches?: number; notes?: number; actions?: number; talkTurns?: number; rested?: boolean; away?: boolean };
+export type Acts = {
+  searches?: number;
+  notes?: number;
+  actions?: number;
+  talkTurns?: number;
+  rested?: boolean;
+  away?: boolean;
+  /** 物から得た手応え（新鮮さで割り引いた量。room.ts の takeFelt） */
+  played?: number;
+  grew?: number;
+  /** 誰かに物を手渡すなど、世話をした回数 */
+  cared?: number;
+};
 
 /**
  * 体に近い層：時間と行動で状態を動かす（規則）。
@@ -108,6 +134,8 @@ export type Acts = { searches?: number; notes?: number; actions?: number; talkTu
  */
 export function tickBody(inner: Inner, to: Date, acts: Acts = {}, temp: Temperament = DEFAULT_TEMPERAMENT): Inner {
   const next: Inner = structuredClone(inner);
+  next.body.wants ??= { grow: 40, play: 40, care: 40 };
+  const w = next.body.wants;
   const from = Date.parse(inner.updatedAt);
   const end = to.getTime();
   const step = 10 * 60 * 1000;
@@ -122,6 +150,9 @@ export function tickBody(inner: Inner, to: Date, acts: Acts = {}, temp: Temperam
       next.body.energy -= 2.5 * h;
       next.body.social += temp.socialRate * h;
       next.mind.arousal += (temp.baseArousal - next.mind.arousal) * 0.15 * h;
+      w.grow += temp.wantRate.grow * h;
+      w.play += temp.wantRate.play * h;
+      w.care += temp.wantRate.care * h;
     }
     next.body.curiosity += 3.5 * h;
     next.mind.valence += (temp.baseValence - next.mind.valence) * temp.recovery * h;
@@ -130,6 +161,12 @@ export function tickBody(inner: Inner, to: Date, acts: Acts = {}, temp: Temperam
   next.body.energy -= 3 * (acts.actions ?? 0) + 1.5 * (acts.talkTurns ?? 0);
   if (acts.rested) next.body.energy += 8;
   if (acts.talkTurns) next.body.social -= Math.min(45, 8 * acts.talkTurns);
+  w.play -= 30 * (acts.played ?? 0);
+  w.grow -= 35 * (acts.grew ?? 0);
+  w.care -= 40 * (acts.cared ?? 0);
+  w.grow = clamp(w.grow);
+  w.play = clamp(w.play);
+  w.care = clamp(w.care);
 
   next.body.energy = clamp(next.body.energy);
   next.body.curiosity = clamp(next.body.curiosity);
@@ -172,10 +209,16 @@ const STAGE_NOW = [
  * 行動の LLM・会話の LLM に渡す説明。
  * 数字は渡さず、言葉だけにする（2026-12-15。数字を渡すと、その子が「元気はまだ39」と口にした。人は自分の状態を、目盛りではなく体感で知る）
  */
+/** 気持ちの理由が、もう遠いか（新しい出来事のないまま、この時間がたった） */
+const WHY_FADE_MS = 2 * 3600 * 1000;
+export const whyIsOld = (inner: Inner, now = Date.now()) => !inner.mind.whyAt || now - Date.parse(inner.mind.whyAt) > WHY_FADE_MS;
+
 export function describeInner(inner: Inner): string {
   const now = [energyNow(inner.body.energy), moodNow(inner.mind.valence, inner.mind.arousal), socialNow(inner.body.social)].filter(Boolean).join(" ");
+  // 理由が遠くなった気分は、理由をつけずに渡す（人も、何で沈んでいたのかは時間とともに薄れる。同じ理由を何時間も抱え直さない）
+  const mood = whyIsOld(inner) ? `${inner.mind.label}（何がきっかけだったかは、もう遠くなっている）` : `${inner.mind.label}（${inner.mind.why}）`;
   return `元気：${lv(inner.body.energy)}／知りたい気持ち：${lv(inner.body.curiosity)}／人恋しさ：${lv(inner.body.social)}
-気分：${inner.mind.label}（${inner.mind.why}）。気分のよさ ${vl(inner.mind.valence)}、高ぶり ${lv(inner.mind.arousal)}${now ? `\nいまの振る舞い：${now}` : ""}`;
+気分：${mood}。気分のよさ ${vl(inner.mind.valence)}、高ぶり ${lv(inner.mind.arousal)}${now ? `\nいまの振る舞い：${now}` : ""}`;
 }
 
 export const STAGE_LABELS = ["出会ったばかり", "知り合い", "なじんできた", "仲良し", "かけがえのない相棒"];
@@ -229,6 +272,7 @@ const Appraisal = z.object({
   arousalDelta: z.number().describe("気持ちの高ぶりの変化。-30〜30"),
   label: z.string().describe("受け止めたあとの気分をひとことで（例：うれしい、むっとしている、しょんぼり、夢中、ほっとした）"),
   why: z.string().describe("そう感じた理由を、キャラの気持ちとして短く"),
+  fromNow: z.boolean().describe("この気持ちが、今回「起きたこと」から来ているなら true。前からの気分が続いているだけなら false"),
   trustDelta: z.number().describe("相手への信頼の変化。-10〜10。相手との会話がなければ0"),
   closenessDelta: z.number().describe("相手への親しみの変化。-10〜10。会話がなければ0"),
   comfortDelta: z.number().describe("相手のそばにいる安心の変化。-10〜10。会話がなければ0"),
@@ -259,7 +303,7 @@ export async function appraise(args: {
 ${p.core ? coreBlock({ ...p.core, lines: [] }) : `- 性格：${p.personality.notes}（やさしさ ${p.personality.warmth}/5、ひっぱり度 ${p.personality.lead}/5、好奇心 ${p.personality.curiosity}/5）`}
 - 存在：${beingOf(args.soul.being, { owner: args.owner ?? true })}
 - 欲求（強さがこの子の個性）：
-${describeNeeds(p)}
+${describeNeeds(p, inner)}
 - 関心：${args.soul.drives.join("／")}
 
 # 出来事の前の状態
@@ -272,7 +316,7 @@ ${args.happened}
 # 決め方
 - 人や生き物がそうであるように、正直に受け止める。うれしいことも、つまらない、むっとする、さびしい、しょんぼりすることも、そのまま起きてよい。
 - 今の状態（元気がない、人恋しい、など）は受け止め方に影響する。同じ出来事でも、疲れていれば響き方が違う。
-- この子の性格のままに受け止める（暗い子は良いことにも水を差し、冷たい子は相手のことであまり動かず、揺れやすい子は小さなことで大きく動く）。変化の大きさは、ふつうの人ならどれくらいか、で答える。この子の揺れやすさは、あとで仕組みが掛け合わせる。
+- この子の性格のままに受け止める（暗い子は良いことにも水を差し、マイペースな子は相手のことであまり動かず、揺れやすい子は小さなことで大きく動く）。変化の大きさは、ふつうの人ならどれくらいか、で答える。この子の揺れやすさは、あとで仕組みが掛け合わせる。
 ${args.withUser ? "- 関係（信頼・親しみ・安心）は、この会話で相手がどう接してくれたかで動かす。会話に来たかどうかではなく、中身で決める。" : "- 相手との会話はなかったので、関係の変化はすべて0にする。"}`;
   const res = await ai().messages.parse({
     model: APPRAISAL_MODEL,
@@ -290,6 +334,8 @@ ${args.withUser ? "- 関係（信頼・親しみ・安心）は、この会話�
   next.mind.arousal = clamp(next.mind.arousal + lim(a.arousalDelta, 30) * temp.reactivity);
   next.mind.label = a.label;
   next.mind.why = a.why;
+  // 理由の時刻は、新しい出来事から気持ちが動いたときだけ更新する（前からの気分の続きなら、理由はそのまま古くなっていく）
+  next.mind.whyAt = a.fromNow ? new Date().toISOString() : (inner.mind.whyAt ?? new Date().toISOString());
   const relationDelta = { trust: 0, closeness: 0, comfort: 0 };
   if (args.withUser) {
     relationDelta.trust = lim(a.trustDelta, 10);

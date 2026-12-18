@@ -1,4 +1,5 @@
 import { q } from "./db";
+import type { Measure } from "./room";
 
 /**
  * 町の最初の住人と物（2026-12-18）。
@@ -6,6 +7,7 @@ import { q } from "./db";
  * 町に最初からある物。どのサーバーでも同じ町から始まるように、コードで持つ。
  * - 住人の中身（profile）は、個人の試作のデータベースから写した。
  *   ただし 12/16 の作成時にハルの中身を土台にしたため、ハルの「この子らしさ」・足し書き・声が入っていた。それは外した（版 2）
+ * - 版 3：数えられることを物に持たせ（何歩・何回）、広場の物を足した
  * - 物は、個人の試作に最初に置いたもの（scripts/town-sim.mts と同じ）
  * - いなければ作るだけ。すでにいる住人・物は変えない（何度呼んでも同じ）
  * - 住人の id は全体で1つなので、最初の世界（here）にだけ住む
@@ -312,40 +314,29 @@ const SEED_THINGS: Record<string, Seed[]> = {
   ]
 };
 
-/** 広場の、誰の物でもない物 */
+/** 広場の、誰の物でもない物（12/18 版3で4つ足した。少ない物だけだと、同じことのくり返しになりやすい） */
 const SQUARE_THINGS: Seed[] = [
-  [
-    "大きな木",
-    "広場のまんなかの、太い木。枝が低いところまで張っている",
-    [
-      "登ってみる",
-      "幹のまわりを走って、何周できるか数える",
-      "木かげに座って、葉の音を聞く"
-    ],
-    0.5
-  ],
-  [
-    "ベンチ",
-    "木のそばの、古いベンチ",
-    [
-      "座って、空を眺める",
-      "通る人を眺める"
-    ],
-    0.1
-  ],
-  [
-    "石だたみ",
-    "広場の地面。四角い石が並んでいる",
-    [
-      "石を1つとばしで跳んでいく",
-      "端から端まで、何歩で行けるか数える"
-    ],
-    0.4
-  ]
+  ["大きな木", "広場のまんなかの、太い木。枝が低いところまで張っている", ["登ってみる", "幹のまわりを走って、何周できるか数える", "木かげに座って、葉の音を聞く"], 0.5],
+  ["ベンチ", "木のそばの、古いベンチ", ["座って、空を眺める", "通る人を眺める"], 0.1],
+  ["石だたみ", "広場の地面。四角い石が並んでいる", ["石を1つとばしで跳んでいく", "端から端まで、何歩で行けるか数える"], 0.4],
+  ["鉄棒", "広場のすみの、低い鉄棒。少しさびている", ["逆上がりに挑戦する", "ぶら下がって、何秒もつか数える"], 0.6],
+  ["花壇", "ベンチの横の、小さな花壇。冬の花が少し咲いている", ["花を眺める", "雑草を抜いて、手入れをする"], 0.3],
+  ["掲示板", "広場の入り口の、木の掲示板。古い貼り紙が何枚かある", ["貼り紙を読む", "貼り紙を書いて、貼る"], 0.3],
+  ["落ち葉の山", "木の下に積もった落ち葉", ["ほうきで掃き集める", "いちばんきれいな1枚を探す"], 0.3],
 ];
 
+/** 数えられること（物の名前 → 何を、どの単位で、どのくらいの範囲で。better は room.ts の Measure） */
+const MEASURES: Record<string, Measure[]> = {
+  大きな木: [{ match: "何周", unit: "周", lo: 3, hi: 12 }],
+  石だたみ: [{ match: "何歩", unit: "歩", lo: 22, hi: 30, better: "none" }, { match: "とばし", unit: "個つづけて跳べた", lo: 4, hi: 20 }],
+  鉄棒: [{ match: "何秒", unit: "秒", lo: 5, hi: 60 }],
+  なわとび: [{ match: "何回", unit: "回", lo: 5, hi: 60 }, { match: "二重とび", unit: "回", lo: 0, hi: 6 }],
+  小さなゴムボール: [{ match: "何回", unit: "回", lo: 5, hi: 50 }, { match: "壁当て", unit: "回つづいた", lo: 3, hi: 40 }],
+  "水を入れたボトル 2本": [{ match: "回数", unit: "回", lo: 5, hi: 30 }],
+};
+
 /** 住人の中身の版。上げると、すでにいる最初の住人の profile を、ここの中身で書き直す（記憶・状態・関係はそのまま） */
-const SEED_VERSION = 2;
+const SEED_VERSION = 3;
 let done = false;
 
 export async function ensureTownSeed(worldId: string): Promise<void> {
@@ -362,9 +353,18 @@ export async function ensureTownSeed(worldId: string): Promise<void> {
       await q(`insert into things (character_id, name, about, affords, hard) values ($1, $2, $3, $4, $5)`, [r.id, name, about, JSON.stringify(affords), hard]);
     }
   }
-  if (!(await q(`select 1 from things where place_id = 'square' limit 1`)).length) {
-    for (const [name, about, affords, hard] of SQUARE_THINGS) {
-      await q(`insert into things (character_id, place_id, name, about, affords, hard) values (null, 'square', $1, $2, $3, $4)`, [name, about, JSON.stringify(affords), hard]);
+  // 広場の物：まだない物だけ足す（名前で見る。使われて状態が変わった物は、そのまま）
+  for (const [name, about, affords, hard] of SQUARE_THINGS) {
+    if ((await q(`select 1 from things where place_id = 'square' and character_id is null and name = $1 limit 1`, [name])).length) continue;
+    await q(`insert into things (character_id, place_id, name, about, affords, hard) values (null, 'square', $1, $2, $3, $4)`, [name, about, JSON.stringify(affords), hard]);
+  }
+  // 数えられること：版が上がったときに、同じ名前の物へ入れ直す（住人の物と、広場の物）
+  if (ver < SEED_VERSION) {
+    for (const [name, measures] of Object.entries(MEASURES)) {
+      await q(
+        `update things set measures = $2 where name = $1 and (place_id = 'square' or character_id = any($3::text[]))`,
+        [name, JSON.stringify(measures), SEED_RESIDENTS.map((r) => r.id)],
+      );
     }
   }
   if (ver < SEED_VERSION) {

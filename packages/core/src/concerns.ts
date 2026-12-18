@@ -63,11 +63,18 @@ export function needsOf(profile?: Profile): Needs {
 
 const strength = (v: number) => (v >= 1.3 ? "とても強い" : v >= 1.12 ? "強め" : v <= 0.7 ? "とても弱い" : v <= 0.88 ? "弱め" : "ふつう");
 
-export function describeNeeds(profile?: Profile): string {
+/**
+ * 欲求を、ふだんの強さ（性格）と、いまの満ち引き（状態）の両方で渡す（2026-12-18）。
+ * いまの満ち引き：つながりたい＝人恋しさ、知りたい＝好奇心、うまくなりたい・遊びたい・世話したい＝物足りなさ。自分で決めたい は性格だけ
+ */
+export function describeNeeds(profile?: Profile, inner?: { body: { social: number; curiosity: number; wants?: { grow: number; play: number; care: number } } }): string {
   const n = needsOf(profile);
+  const nowOf = (k: NeedKey): number | undefined =>
+    !inner ? undefined : k === "connect" ? inner.body.social : k === "know" ? inner.body.curiosity : k === "own" ? undefined : inner.body.wants?.[k];
+  const nowWord = (v: number | undefined) => (v === undefined ? "" : v >= 70 ? "。いまは満たされていなくて、強く求めている" : v < 30 ? "。いまは満たされている" : "");
   return (Object.keys(NEED_LABEL) as NeedKey[])
     .sort((x, y) => n[y] - n[x])
-    .map((k) => `- ${NEED_TEXT[k]}（${strength(n[k])}）`)
+    .map((k) => `- ${NEED_TEXT[k]}（ふだんの強さ：${strength(n[k])}${nowWord(nowOf(k))}）`)
     .join("\n");
 }
 

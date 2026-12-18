@@ -19,7 +19,7 @@ const EMPTY: Core = { axes: { bright: 0, warm: 0, lead: 0, steady: 0 }, type: ""
 /** 性格の軸。左に振ると反対側、右に振ると表側。両端は「〜すぎる」 */
 const AXES: Array<[keyof Core["axes"], string, string]> = [
   ["bright", "暗い", "明るい"],
-  ["warm", "冷たい", "温かい"],
+  ["warm", "マイペース", "相手思い"],
   ["lead", "合わせる", "引っぱる"],
   ["steady", "揺れやすい", "落ち着いている"],
 ];

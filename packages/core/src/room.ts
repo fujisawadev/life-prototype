@@ -117,22 +117,64 @@ const ago = (ms: number) => {
   return m < 60 ? `${m}分前` : m < 48 * 60 ? `${Math.round(m / 60)}時間前` : `${Math.round(m / 1440)}日前`;
 };
 
-/** 数えられること（何周、何回）。物の「できること」のうち、どれが数を返すかと、ありそうな範囲 */
-export type Measure = { match: string; unit: string; lo: number; hi: number };
+/**
+ * 数えられること（何周、何回）。物の「できること」のうち、どれが数を返すかと、ありそうな範囲。
+ * better：多いほどうまい（more、既定）／少ないほどうまい（less）／うまい下手がない（none。例：何歩で行けるか）。
+ * 世界が返すのは数だけ。良いか悪いかは、その子が決める。
+ */
+export type Measure = { match: string; unit: string; lo: number; hi: number; better?: "more" | "less" | "none" };
+
+// ---- くり返しの記憶（上達と慣れ） ----
+/** 慣れが半分に戻るまでの時間 */
+const HABIT_HALF_H = 8;
+type Practice = { n: number; recent: number };
+const practiceKey = (thing: string, action: string) => `${thing}／${action}`;
+const decayed = (recent: number, lastAt: string | null) =>
+  lastAt ? recent * Math.pow(0.5, (Date.now() - Date.parse(lastAt)) / 3600000 / HABIT_HALF_H) : 0;
+/** 上達の度合い（0〜1未満）。やった回数で上がり、だんだん頭打ちになる */
+export const skillOf = (n: number) => 1 - Math.exp(-n / 10);
+
+/** その子の、物ごとのくり返しの記憶（物の名前 → 回数の合計と、最近のくり返し） */
+export async function practiceByThing(actorId: string): Promise<Map<string, Practice>> {
+  const rows = await q<{ key: string; n: number; recent: number; last_at: string | null }>(`select key, n, recent, last_at from practice where character_id = $1`, [actorId]);
+  const out = new Map<string, Practice>();
+  for (const r of rows) {
+    const name = r.key.split("／")[0];
+    const cur = out.get(name) ?? { n: 0, recent: 0 };
+    out.set(name, { n: cur.n + r.n, recent: cur.recent + decayed(r.recent, r.last_at) });
+  }
+  return out;
+}
+/** くり返しの記憶を、体感の言葉にする（数字は渡さない） */
+export function practiceWords(p: Practice | undefined): string {
+  if (!p) return "";
+  const fresh = p.recent >= 4 ? "このところ何度もくり返していて、新鮮さはもうない" : p.recent >= 2 ? "最近くり返したので、新鮮さは薄れている" : "";
+  const skill = p.n >= 12 ? "すっかり手になじんでいる" : p.n >= 5 ? "だいぶ慣れて、前よりうまくなった" : "";
+  const w = [fresh, skill].filter(Boolean).join("。");
+  return w ? `（${w}）` : "";
+}
+
+/** 1回のあいだに、物から得た手応え（新鮮さ×うまくいったか）。行動のあと、欲求を満たす量に使う */
+const felt = new Map<string, { play: number; grow: number }>();
+export function takeFelt(actorId: string): { play: number; grow: number } {
+  const f = felt.get(actorId) ?? { play: 0, grow: 0 };
+  felt.delete(actorId);
+  return f;
+}
 const measureOf = (t: { measures?: Measure[] | null }, action: string): Measure | undefined =>
   (t.measures ?? []).find((x) => action.includes(x.match));
 
 /** 続けて同じ物を触ると、うまくいきにくい（この時間のうちは） */
 const HASTY_MS = 60 * 60 * 1000;
 
-export function describeRoom(things: Thing[], now = Date.now()): string {
+export function describeRoom(things: Thing[], now = Date.now(), practice?: Map<string, Practice>): string {
   if (!things.length) return "- 何もない";
   return things
     .map((t) => {
       // いつ触ったかは、事実として渡す（「選ぶな」とは言わない。続けて触るかどうかは、その子が決める）
       const recent = t.used_at ? `（最後に触ったのは、${ago(now - Date.parse(t.used_at))}）` : "";
       const prog = t.progress > 0 ? `（進み具合：${progressWord(t.progress)}）` : "";
-      return `- (${t.id}) ${t.name}：${t.about}。${t.state ? `いまの状態：${t.state}${prog}。` : ""}できること：${(t.affords as string[]).join("／")}${recent}`;
+      return `- (${t.id}) ${t.name}：${t.about}。${t.state ? `いまの状態：${t.state}${prog}。` : ""}できること：${(t.affords as string[]).join("／")}${recent}${practiceWords(practice?.get(t.name))}`;
     })
     .join("\n");
 }
@@ -141,7 +183,7 @@ export function describeRoom(things: Thing[], now = Date.now()): string {
  * 物を使う。うまくいったかどうかは、ここで決める（その子の元気と、物のむずかしさと、サイコロ）。
  * 返すのは、その子に伝える結果の文。
  */
-export async function useThing(characterId: string | null, id: number, action: string, energy: number): Promise<string> {
+export async function useThing(characterId: string | null, id: number, action: string, energy: number, actorId: string | null = characterId): Promise<string> {
   // characterId が null のときは、場所に置かれた物（誰の物でもない）
   const rows = await q<Thing & { hard: number; place_id: string | null }>(`select * from things where character_id is not distinct from $1 and id = $2 and status = 'here'`, [characterId, id]);
   const t = rows[0];
@@ -155,7 +197,12 @@ export async function useThing(characterId: string | null, id: number, action: s
   }
   const shared = !!t.place_id || finished;
   const hasty = !finished && t.used_at && Date.now() - Date.parse(t.used_at) < HASTY_MS;
-  const p = Math.max(0.1, Math.min(0.9, 0.75 - (finished ? t.hard * 0.3 : t.hard) * 0.6 + (energy - 50) / 200)) * (hasty ? 0.6 : 1);
+  // 上達：その子が、この物でこれを何回やってきたか（体に残る）。くり返すほど、うまくいきやすい
+  const key = practiceKey(t.name, action);
+  const pr = actorId ? (await q<{ n: number; recent: number; last_at: string | null }>(`select n, recent, last_at from practice where character_id = $1 and key = $2`, [actorId, key]))[0] : undefined;
+  const skill = skillOf(pr?.n ?? 0);
+  const recentNow = decayed(pr?.recent ?? 0, pr?.last_at ?? null);
+  const p = Math.max(0.1, Math.min(0.95, 0.75 - (finished ? t.hard * 0.3 : t.hard) * 0.6 + (energy - 50) / 200 + 0.25 * skill)) * (hasty ? 0.6 : 1);
   const r = Math.random();
   let outcome: string;
   let delta: number;
@@ -174,23 +221,41 @@ export async function useThing(characterId: string | null, id: number, action: s
   }
   // 数えることは、世界が、その場で1回だけ数を決める（何周走れたかは、本人が決めることではない）。
   // 決めるのは起きた事実だけ。世界は覚えない。覚えるのは、その子と、そこで見ていた人。
+  // 世界が返すのは数だけ（良いか悪いかは、その子が決める）。上達すると、数が良いほうへ寄る／ばらつきが減る
   const m = measureOf(t as { measures?: Measure[] | null }, action);
   if (m) {
     const [a, b] = delta >= 30 ? [0.75, 1] : delta >= 15 ? [0.4, 0.75] : delta === 0 ? [0.12, 0.4] : [0, 0.12];
-    const n = Math.round(m.lo + (m.hi - m.lo) * (a + (b - a) * Math.random()));
-    outcome = `${n}${m.unit}（${delta >= 30 ? "思った以上に、よくできた" : delta >= 15 ? "まずまず" : delta === 0 ? "思ったほど、いかなかった" : "途中でやめた"}）`;
+    const frac = (a + (b - a) * Math.random()) * 0.7 + 0.3 * skill;
+    const better = m.better ?? "more";
+    const n =
+      better === "none"
+        ? Math.round((m.lo + m.hi) / 2 + ((m.hi - m.lo) / 2) * (1 - 0.6 * skill) * (2 * Math.random() - 1))
+        : Math.round(better === "less" ? m.hi - (m.hi - m.lo) * frac : m.lo + (m.hi - m.lo) * frac);
+    outcome = delta < 0 ? `${n}${m.unit}で、途中でやめた` : `${n}${m.unit}`;
   }
+  // くり返しの記憶を残す（上達と慣れ）。手応えは、新鮮さが薄れるほど小さくなる
+  if (actorId) {
+    await q(
+      `insert into practice (character_id, key, n, recent, last_at) values ($1, $2, 1, 1, now())
+       on conflict (character_id, key) do update set n = practice.n + 1, recent = $3::real + 1, last_at = now()`,
+      [actorId, key, recentNow],
+    );
+    const fresh = 1 / (1 + recentNow);
+    const f = felt.get(actorId) ?? { play: 0, grow: 0 };
+    felt.set(actorId, { play: f.play + fresh, grow: f.grow + (delta > 0 ? fresh : 0) });
+  }
+  const freshNote = recentNow >= 4 ? "（このところ何度もくり返していて、新鮮さはもうない）" : recentNow >= 2 ? "（最近くり返したので、新鮮さは薄れている）" : "";
   const progress = Math.max(0, Math.min(100, t.progress + delta));
   // まだ何も進んでいない物は、これ以上悪くならない。言葉も合わせる
   if (!m && delta < 0 && progress === t.progress) outcome = "うまくいかなかった。進まなかった";
   // 場所の物は、みんなが使うので、進み具合は持たない（そのつどの結果だけ）
   if (finished) await q(`update things set used_at = now() where id = $1`, [id]);
-  if (shared) return `「${t.name}」で「${action}」をした結果：${outcome.replace("少し進んだ", "うまくいった").replace("。進まなかった", "").replace("失敗して、前より悪くなった", "失敗した")}。これは、あなたが決めたことではなく、実際にそうなったこと。うれしい、くやしい、も、そのまま感じてよい。`;
+  if (shared) return `「${t.name}」で「${action}」をした結果：${outcome.replace("少し進んだ", "うまくいった").replace("。進まなかった", "").replace("失敗して、前より悪くなった", "失敗した")}${freshNote}。これは、あなたが決めたことではなく、実際にそうなったこと。うれしい、くやしい、も、そのまま感じてよい。`;
   await q(`update things set progress = $3, used_at = now(), updated_at = now() where character_id = $1 and id = $2`, [characterId, id, progress]);
   const done = progress >= 100 ? "これで、やり遂げた。" : "";
   // やり遂げたら、物そのものが変わる（説明と、できること）。変えるのは世界の側
   if (progress >= 100) await finishThing(id).catch((e) => console.error("finishThing", e));
-  return `「${t.name}」で「${action}」をした結果：${outcome}（進み具合：${progressWord(progress)}）。${done}これは、あなたが決めたことではなく、実際にそうなったこと。どんなふうにそうなったかを set_thing_state で、物の状態として1文で残す。うれしい、くやしい、も、そのまま感じてよい。`;
+  return `「${t.name}」で「${action}」をした結果：${outcome}（進み具合：${progressWord(progress)}）${freshNote}。${done}これは、あなたが決めたことではなく、実際にそうなったこと。どんなふうにそうなったかを set_thing_state で、物の状態として1文で残す。うれしい、くやしい、も、そのまま感じてよい。`;
 }
 
 const Finished = z.object({

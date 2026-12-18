@@ -7,7 +7,7 @@ import { coreBlock, speechBlock } from "./persona";
 import { describeInner, describeRelation, loadInner, saveInner, temperamentOf, tickBody } from "./inner";
 import { addConcern, describeConcerns, openConcerns } from "./concerns";
 import { describeViews, loadOther, updateViews, type OtherRef } from "./others";
-import { beingOf, describeRoom, PLACE_ROOM, roomOn, TOWN, useThing, type Thing } from "./room";
+import { beingOf, describeRoom, PLACE_ROOM, practiceByThing, roomOn, TOWN, useThing, type Thing } from "./room";
 import { tally } from "./usage";
 import { ensureTownSeed, SEED_RESIDENTS } from "./townSeed";
 
@@ -72,11 +72,12 @@ export async function ensurePlaces(worldId: string): Promise<void> {
   }
 }
 
-async function residents(worldId: string): Promise<Resident[]> {
+/** 町の住人。viewerId を渡すと、その子は条件に関係なく入れる（いま動いている本人が、自分の居場所を見失わないように） */
+async function residents(worldId: string, viewerId = ""): Promise<Resident[]> {
   return q<Resident>(
     `select id, name, profile, coalesce(state->>'place', 'home:' || id) as place, state->>'placeSince' as since, state->'doing'->>'what' as doing, owner_id is not null as has_owner
-     from characters c where world_id = $1 and ${LIVES_IN_TOWN} order by id`,
-    [worldId],
+     from characters c where world_id = $1 and (${LIVES_IN_TOWN} or c.id = $2) order by id`,
+    [worldId, viewerId],
   );
 }
 const worldIdOf = async (characterId: string) => (await q<{ world_id: string }>(`select world_id from characters where id = $1`, [characterId]))[0]?.world_id;
@@ -105,11 +106,12 @@ async function thingsAt(placeId: string): Promise<Thing[]> {
 export async function describeTown(characterId: string): Promise<{ text: string; placeId: string; placeLabel: string; here: Resident[] }> {
   const worldId = await worldIdOf(characterId);
   await ensurePlaces(worldId);
-  const [all, places] = await Promise.all([residents(worldId), q<Place>(`select * from places where world_id = $1 order by id`, [worldId])]);
+  const [all, places] = await Promise.all([residents(worldId, characterId), q<Place>(`select * from places where world_id = $1 order by id`, [worldId])]);
   const me = all.find((r) => r.id === characterId)!;
   const place = places.find((p) => p.id === me.place) ?? places.find((p) => p.id === homeId(characterId))!;
   const here = all.filter((r) => r.id !== characterId && r.place === place.id);
   const atHome = place.id === homeId(characterId);
+  const practice = await practiceByThing(characterId);
   const lines: string[] = [`# いまいる場所\n${placeName(place, characterId)}${place.about ? `（${place.about}）` : ""}${!atHome && me.since ? `。${stay(me.since)}から、ここにいる` : ""}`];
   if (here.length) {
     const known = await Promise.all(here.map((r) => describeKnown(characterId, r)));
@@ -118,14 +120,14 @@ export async function describeTown(characterId: string): Promise<{ text: string;
     lines.push("ここには、いま、ほかに誰もいない。");
   }
   const shared = await thingsAt(place.id);
-  if (shared.length) lines.push(`ここにある物（誰の物でもない。番号つき。誰でも使える）：\n${describeRoom(shared)}`);
+  if (shared.length) lines.push(`ここにある物（誰の物でもない。番号つき。誰でも使える）：\n${describeRoom(shared, Date.now(), practice)}`);
   // 夜に外にいるとき：眠れないことを、体の事実として渡す
   if (!atHome && nightNow()) lines.push("いまは夜。ここでは眠れないので、疲れは抜けない（眠れるのは、自分の部屋だけ）。");
   if (place.home_of && place.home_of !== characterId) {
     const owner = all.find((r) => r.id === place.home_of);
     const th = await thingsOf(place.home_of);
     const hostHere = here.some((r) => r.id === place.home_of);
-    lines.push(`ここにある物（${owner?.name ?? "この家の人"}の持ち物。番号つき。${hostHere ? "持ち主がここにいるので、使わせてもらえる。何をして、どうなったかは、持ち主にも見える" : "持ち主がいないので、使えない"}）：\n${describeRoom(th)}`);
+    lines.push(`ここにある物（${owner?.name ?? "この家の人"}の持ち物。番号つき。${hostHere ? "持ち主がここにいるので、使わせてもらえる。何をして、どうなったかは、持ち主にも見える" : "持ち主がいないので、使えない"}）：\n${describeRoom(th, Date.now(), practice)}`);
   }
   // 家の外から見える様子（物の数から。事実として出す）
   const counts = await q<{ character_id: string; n: number }>(`select character_id, count(*)::int as n from things where status = 'here' group by 1`);
@@ -163,7 +165,7 @@ async function addEvent(characterId: string, kind: string, text: string): Promis
 /** 場所を移る。結果（行けたか、そこに誰がいるか）は、世界が返す */
 export async function moveTo(characterId: string, placeId: string): Promise<string> {
   const worldId = await worldIdOf(characterId);
-  const [all, places] = await Promise.all([residents(worldId), q<Place>(`select * from places where world_id = $1`, [worldId])]);
+  const [all, places] = await Promise.all([residents(worldId, characterId), q<Place>(`select * from places where world_id = $1`, [worldId])]);
   const me = all.find((r) => r.id === characterId)!;
   const place = places.find((p) => p.id === placeId);
   if (!place) return "その場所は、この町にはない";
@@ -191,7 +193,7 @@ export async function moveTo(characterId: string, placeId: string): Promise<stri
 /** 物を手渡す。同じ場所にいる相手にだけ渡せる。渡した物は、相手の持ち物になる */
 export async function giveThing(fromId: string, thingId: number, toId: string): Promise<string> {
   const worldId = await worldIdOf(fromId);
-  const all = await residents(worldId);
+  const all = await residents(worldId, fromId);
   const me = all.find((r) => r.id === fromId)!;
   const to = all.find((r) => r.id === toId);
   if (!to || to.id === fromId) return "その人は、この町にいない";
@@ -210,16 +212,17 @@ export async function giveThing(fromId: string, thingId: number, toId: string): 
  */
 export async function useThingHere(actorId: string, thingId: number, action: string, energy: number): Promise<string> {
   const worldId = await worldIdOf(actorId);
-  const all = await residents(worldId);
+  const all = await residents(worldId, actorId);
   const me = all.find((r) => r.id === actorId)!;
   const t = (await q<{ character_id: string | null; place_id: string | null; name: string }>(`select character_id, place_id, name from things where id = $1 and status = 'here'`, [thingId]))[0];
   if (!t) return "その物は、ここにはない";
   if (!t.character_id) {
     if (t.place_id !== me.place) return "その物は、ここにはない";
-    const out = await useThing(null, thingId, action, energy);
+    const out = await useThing(null, thingId, action, energy, actorId);
     if (out.includes("をした結果：")) {
       const where = (await q<{ name: string }>(`select name from places where id = $1`, [me.place]))[0]?.name ?? "";
-      const result = out.split("これは、あなたが")[0].trim();
+      // 記録と、見ていた人に残すのは、起きたことだけ（新鮮さは、やった本人の体感なので外す）
+      const result = out.split("これは、あなたが")[0].replace(/（[^）]*新鮮さ[^）]*）/g, "").trim();
       await addEvent(actorId, "thing", `${where}で、${result}`);
       // そこにいた人は、見ていたこととして覚える
       for (const w of all.filter((x) => x.id !== actorId && x.place === me.place)) await addEvent(w.id, "world", `${me.name}が、${where}で、${result}`);
@@ -229,9 +232,9 @@ export async function useThingHere(actorId: string, thingId: number, action: str
   const owner = all.find((r) => r.id === t.character_id);
   if (!owner || me.place !== homeId(owner.id)) return owner?.id === actorId ? "その物は、自分の部屋にある。いまは部屋にいないので、使えない" : "その物は、ここにはない";
   if (owner.id !== actorId && owner.place !== me.place) return `「${t.name}」は、${owner.name}の物。${owner.name}がいないので、使えない`;
-  const out = await useThing(owner.id, thingId, action, energy);
+  const out = await useThing(owner.id, thingId, action, energy, actorId);
   if (!out.includes("をした結果：")) return out;
-  const result = out.split("これは、あなたが")[0].trim();
+  const result = out.split("これは、あなたが")[0].replace(/（[^）]*新鮮さ[^）]*）/g, "").trim();
   if (owner.id === actorId) {
     await addEvent(actorId, "thing", result);
     for (const w of all.filter((x) => x.id !== actorId && x.place === me.place)) await addEvent(w.id, "world", `${me.name}が、自分の家で、${result}`);
@@ -304,6 +307,7 @@ async function sideContext(self: Character & { has_owner: boolean }, other: Resi
     thingsAt(placeId),
   ]);
   const away = placeId !== homeId(self.id);
+  const practice = await practiceByThing(self.id);
   const system = `あなたは「${p.identity.name}」。${p.identity.age}。${p.identity.kind}。${p.identity.background}
 ${p.core ? coreBlock(p.core) : `性格：${p.personality.notes}`}
 ${speechBlock(p)}
@@ -323,9 +327,9 @@ ${describeInner(inner)}${away && nightNow() ? "\nいまは夜。ここでは眠�
 ${life.map((e) => `- ${e.text}`).join("\n") || "- まだない"}
 
 # あなたの部屋にある物（あなたの持ち物。番号つき${placeId === homeId(self.id) ? "" : "。いまは部屋にいないので、ここにはない"}）
-${describeRoom(things)}
-${otherThings.length ? `\n# ここ（${other.name}の家）にある物（${other.name}の持ち物。番号つき）\n${describeRoom(otherThings)}\n` : ""}
-${sharedThings.length ? `# ここにある物（誰の物でもない。番号つき。誰でも使える）\n${describeRoom(sharedThings)}\n\n` : ""}# いま抱えていること
+${describeRoom(things, Date.now(), practice)}
+${otherThings.length ? `\n# ここ（${other.name}の家）にある物（${other.name}の持ち物。番号つき）\n${describeRoom(otherThings, Date.now(), practice)}\n` : ""}
+${sharedThings.length ? `# ここにある物（誰の物でもない。番号つき。誰でも使える）\n${describeRoom(sharedThings, Date.now(), practice)}\n\n` : ""}# いま抱えていること
 ${describeConcerns(concerns.filter((c) => c.about !== "user"))}
 
 # 話し方
@@ -414,7 +418,7 @@ ${self.name}として、正直に受け止める。当たりさわりのない�
  */
 export async function converse(aId: string, bId: string, opening: string): Promise<string> {
   const worldId = await worldIdOf(aId);
-  const all = await residents(worldId);
+  const all = await residents(worldId, aId);
   const ra = all.find((r) => r.id === aId)!;
   const rb = all.find((r) => r.id === bId);
   if (!rb || rb.id === aId) return "その人は、この町にいない";

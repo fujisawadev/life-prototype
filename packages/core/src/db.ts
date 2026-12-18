@@ -199,6 +199,16 @@ alter table things add column if not exists done_at timestamptz;
 alter table things add column if not exists measures jsonb;
 alter table others add column if not exists facts jsonb not null default '[]';
 alter table others add column if not exists talks jsonb not null default '[]';
+-- 体に残る、くり返しの記憶（2026-12-18）。その子が、何を何回やったか（上達）と、最近どれだけくり返したか（慣れ）。
+-- 世界は覚えない。覚えているのは、やった本人の体
+create table if not exists practice (
+  character_id text not null,
+  key text not null,
+  n real not null default 0,
+  recent real not null default 0,
+  last_at timestamptz,
+  primary key (character_id, key)
+);
 `;
 
 export const DEFAULT_SETTINGS: Settings = {

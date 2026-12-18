@@ -94,7 +94,8 @@ for (const r of RESIDENTS) {
     [r.id, r.identity.name, JSON.stringify(profile), WORLD, r.owner ? 1 : null],
   );
 }
-await q(`update app_user set name = $1 where id = 1`, [OWNER]);
+// 持ち主はログインできる人として扱う（町の住人は、ログインできる持ち主の子と最初の住人だけ）
+await q(`update app_user set name = $1, login = 'sim-owner' where id = 1`, [OWNER]);
 await ensurePlaces(WORLD);
 
 // ---- 物 ----

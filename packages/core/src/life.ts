@@ -7,7 +7,7 @@ import { addConcern, concernsOn, describeConcerns, describeNeeds, fadeConcerns, 
 import { DEFAULT_SOUL, SOULS, type Soul, type World } from "./worlds";
 import { coreBlock, userCall } from "./persona";
 import { describeViews, loadOther, ownerRef } from "./others";
-import { beingOf, describeRoom, listThings, PLACE_ROOM, roomOn, setThingState, useThing, worldEvent } from "./room";
+import { beingOf, describeRoom, listThings, PLACE_ROOM, practiceByThing, roomOn, setThingState, takeFelt, useThing, worldEvent } from "./room";
 import { converse, describeTown, ensurePlaces, giveThing, homeId, LIVES_IN_TOWN, moveTo, placeOf, townOn, useThingHere } from "./town";
 import { tally } from "./usage";
 
@@ -109,7 +109,8 @@ export async function recentLife(characterId: string, limit = 16): Promise<LifeE
  * 起きた事実（休んだこと、その長さ）は渡すが、過去の自分の言い回しは渡さない。気持ちの記録は、いまの状態に入っているので、直近の2つだけにする。
  */
 export function describeLife(events: LifeEvent[]): string {
-  const feelings = events.filter((e) => e.kind === "feeling").slice(-2);
+  // 気持ちの記録は、新しいものを1つだけ。古い気持ちを何度も読み直すと、同じ気持ちを抱え直してしまう（2026-12-18）
+  const feelings = events.filter((e) => e.kind === "feeling").slice(-1);
   const kept = events.filter((e) => e.kind !== "feeling" || feelings.includes(e));
   const lines: string[] = [];
   for (let i = 0; i < kept.length; i++) {
@@ -621,7 +622,7 @@ ${p.core ? `${coreBlock({ ...p.core, lines: [] })}\nひとりで過ごすとき�
 ${being}
 
 # あなたの欲求（どの子にもある。強さが、あなたの個性）
-${describeNeeds(p)}
+${describeNeeds(p, before)}
 
 ${process.env.SOTTO_DRIVES === "off" ? "" : `# あなたの関心\n${soul.drives.map((d) => `- ${d}`).join("\n")}\n`}
 # 時間の使い方のきまり
@@ -681,14 +682,14 @@ ${concernsOn() ? `
 # いま抱えていること（気がかり。番号つき）
 ${describeConcerns(concerns, now.getTime())}
 ` : ""}
-${town ? `${town.text}\n\n` : ""}${roomOn() ? `# ${PLACE_ROOM}にある物（あなたの持ち物。番号つき${atHome ? "" : "。いまは部屋にいないので、使えない"}）\n${describeRoom(things, now.getTime())}\n${happened ? `\n# いま、部屋で起きたこと\n${happened.text}\n` : ""}\n` : ""}# 最近の記録（古い順）
+${town ? `${town.text}\n\n` : ""}${roomOn() ? `# ${PLACE_ROOM}にある物（あなたの持ち物。番号つき${atHome ? "" : "。いまは部屋にいないので、使えない"}）\n${describeRoom(things, now.getTime(), await practiceByThing(characterId))}\n${happened ? `\n# いま、部屋で起きたこと\n${happened.text}\n` : ""}\n` : ""}# 最近の記録（古い順）
 ${recent.length ? describeLife(recent) : "- まだない"}
 
 # あなたのノート
 ${notes.filter((n) => n.kind !== "to_tell").map((n) => `## [${n.kind}] ${n.title}\n${n.body}`).join("\n\n") || "（まだない）"}
 
 ${owner ? ownerBlock() : ""}
-${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけたい気持ちが湧いている。何を言うかはあなたが選ぶ（相手のことで気になっていること、話したいことリスト、いまの気分、など）。talk_to で、短く、そのときの気分のまま話しかけてみて（本体のそばにいれば声で届く。いなければあとで見られる）。返事がなくても催促はしない。\n" : ""}
+${urgeFelt ? `\n# いまの気持ちの動き\nふっと、相手に話しかけたい気持ちが湧いている。何を言うかはあなたが選ぶ（相手のことで気になっていること、話したいことリスト、いまの気分、など）。talk_to で、短く、そのときの気分のまま話しかけてみて（本体のそばにいれば声で届く。いなければあとで見られる）。返事がなくても催促はしない。${(unanswered[0]?.n ?? 0) > 0 ? `あなたから話しかけて、まだ返事のないものが ${unanswered[0]?.n} 件ある（何をもう言ったかは、上の会話の流れのとおり）。` : ""}\n` : ""}
 いま、何をしたいですか？`;
 
   // 話しかけは、サイコロで気持ちが湧いたときだけできる（頻度を、状態と偶然で決めるため）
@@ -761,6 +762,12 @@ ${urgeFelt ? "\n# いまの気持ちの動き\nふっと、相手に話しかけ
     // 自分から声をかけて話した分（会話の側でも体を動かすが、ここで上書きされるので、数え直す）
     talkTurns: done.filter((e) => e.kind === "met").length * 4,
     rested: effort.length === 0 && done.some((e) => e.kind === "rest"),
+    // 物から得た手応え（新鮮さで割り引かれる）と、世話をした回数。欲求の物足りなさを引かせる
+    ...(() => {
+      const f = takeFelt(characterId);
+      return { played: f.play, grew: f.grow };
+    })(),
+    cared: done.filter((e) => e.kind === "give").length,
   }, temp);
   const felt = await appraise({
     name: character.name,
